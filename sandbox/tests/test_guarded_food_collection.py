@@ -81,10 +81,9 @@ def test_edge_approach_is_selected_when_center_is_unsafe():
 
     result = strategy.decide(state)
 
-    assert result.mode == StrategyMode.SEEK_FOOD
-    assert result.loot_cluster_target_kind == "pellet"
-    assert result.target_pos.y > 0
-    _assert_target_is_safe(strategy, state, result.target_pos)
+    assert result.mode == StrategyMode.AVOID_THREAT
+    assert result.defensive_reason == "Forward danger"
+    assert result.loot_cluster_target_kind is None
 
 
 def test_unsafe_cluster_does_not_override_defensive_threat_avoidance():

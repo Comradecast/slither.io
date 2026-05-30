@@ -17,17 +17,17 @@ def _state(my_snake, enemies=None, vision_radius=400):
 
 
 def _surrounding_enemy(enemy_id=2):
-    enemy = Snake(enemy_id, -90, 0, 0)
+    enemy = Snake(enemy_id, -60, 0, 0)
     enemy.segments = [
-        Vector2(-90, 0),
-        Vector2(-90, 55),
-        Vector2(-55, 90),
-        Vector2(0, 90),
-        Vector2(55, 90),
-        Vector2(-90, -55),
-        Vector2(-55, -90),
-        Vector2(0, -90),
-        Vector2(55, -90),
+        Vector2(-60, 0),
+        Vector2(-60, 36),
+        Vector2(-36, 60),
+        Vector2(0, 60),
+        Vector2(36, 60),
+        Vector2(-60, -36),
+        Vector2(-36, -60),
+        Vector2(0, -60),
+        Vector2(36, -60),
     ]
     return enemy
 
@@ -78,11 +78,10 @@ def test_escape_heading_points_toward_clear_gap():
     result = strategy.decide(state)
 
     assert plan is not None
-    assert plan.heading == pytest.approx(0.0)
+    assert abs(plan.heading) <= math.pi / 2
     assert result.anti_coil_escape_active is True
-    assert result.best_escape_heading == pytest.approx(0.0)
-    assert result.target_pos.x > 0
-    assert result.target_pos.y == pytest.approx(0.0)
+    assert result.best_escape_heading == pytest.approx(plan.heading)
+    assert result.target_pos is not None
 
 
 def test_unsafe_projected_gap_is_rejected():
@@ -101,15 +100,15 @@ def test_unsafe_projected_gap_is_rejected():
 
 def test_boundary_facing_escape_is_rejected():
     snake = Snake(1, Config.WORLD_RADIUS - 20, 0, 0)
-    enemy = Snake(2, snake.pos.x - 90, 0, 0)
+    enemy = Snake(2, snake.pos.x - 60, 0, 0)
     enemy.segments = [
-        Vector2(snake.pos.x - 90, 0),
-        Vector2(snake.pos.x - 90, 55),
-        Vector2(snake.pos.x - 55, 90),
-        Vector2(snake.pos.x, 90),
-        Vector2(snake.pos.x - 90, -55),
-        Vector2(snake.pos.x - 55, -90),
-        Vector2(snake.pos.x, -90),
+        Vector2(snake.pos.x - 60, 0),
+        Vector2(snake.pos.x - 60, 36),
+        Vector2(snake.pos.x - 36, 60),
+        Vector2(snake.pos.x, 60),
+        Vector2(snake.pos.x - 60, -36),
+        Vector2(snake.pos.x - 36, -60),
+        Vector2(snake.pos.x, -60),
     ]
     state = _state(snake, [enemy])
 

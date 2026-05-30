@@ -36,17 +36,17 @@ def _pressure_enemy(x=185, y=95, snake_id=2):
 
 
 def _surrounding_enemy(enemy_id=9):
-    enemy = Snake(enemy_id, -90, 0, 0)
+    enemy = Snake(enemy_id, -60, 0, 0)
     enemy.segments = [
-        Vector2(-90, 0),
-        Vector2(-90, 55),
-        Vector2(-55, 90),
-        Vector2(0, 90),
-        Vector2(55, 90),
-        Vector2(-90, -55),
-        Vector2(-55, -90),
-        Vector2(0, -90),
-        Vector2(55, -90),
+        Vector2(-60, 0),
+        Vector2(-60, 36),
+        Vector2(-36, 60),
+        Vector2(0, 60),
+        Vector2(36, 60),
+        Vector2(-60, -36),
+        Vector2(-36, -60),
+        Vector2(0, -60),
+        Vector2(36, -60),
     ]
     return enemy
 

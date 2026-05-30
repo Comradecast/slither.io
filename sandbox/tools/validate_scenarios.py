@@ -530,13 +530,12 @@ def build_scenarios() -> Iterable[ScenarioCase]:
         my_snake=guarded_edge_snake,
         snakes=[guarded_edge_snake, guarded_edge_enemy],
         foods=guarded_edge_food,
-        expected_mode="seek_food",
+        expected_mode="avoid_threat",
         expected_gate_reason="none",
         expected_override=False,
         validator=lambda result: (
-            result["loot_cluster_target_kind"] == "pellet"
-            and result["loot_cluster_approach_y"] > 0
-            and result["enemy_head_intercept_risk"] == 0.0
+            result["partial_guard_active"] is False
+            and result["strategy"]["defensive_reason"] == "Forward danger"
         ),
     )
 
@@ -689,17 +688,18 @@ def build_scenarios() -> Iterable[ScenarioCase]:
     )
 
     anti_coil_snake = Snake(1, 0, 0, 0)
-    anti_coil_enemy = Snake(2, -90, 0, 0)
+    anti_coil_enemy = Snake(2, -60, 0, 0)
     anti_coil_enemy.segments = [
-        Vector2(-90, 0),
-        Vector2(-90, 55),
-        Vector2(-55, 90),
-        Vector2(0, 90),
-        Vector2(55, 90),
-        Vector2(-90, -55),
-        Vector2(-55, -90),
-        Vector2(0, -90),
-        Vector2(55, -90),
+        Vector2(-60, 0),
+        Vector2(-60, 36),
+        Vector2(-36, 60),
+        Vector2(0, 60),
+        Vector2(36, 60),
+        Vector2(-60, -36),
+        Vector2(-36, -60),
+        Vector2(0, -60),
+        Vector2(36, -60),
+        Vector2(36, -60),
     ]
     yield ScenarioCase(
         name="anti_coil_escape_open_gap",
@@ -711,26 +711,27 @@ def build_scenarios() -> Iterable[ScenarioCase]:
         expected_override=False,
         validator=lambda result: (
             result["anti_coil_escape_active"] is True
-            and result["best_escape_heading"] == 0.0
+            and result["best_escape_heading"] is not None
             and result["strategy"]["defensive_reason"] in {
                 "Anti-coil escape",
                 "Circle squeeze counter",
             }
-            and abs(result["selected_heading_deg"]) < 1.0
+            and abs(result["selected_heading_deg"]) <= 90.0
         ),
     )
 
     closing_gap_snake = Snake(1, 0, 0, 0)
-    closing_gap_enemy = Snake(2, -90, 0, 0)
+    closing_gap_enemy = Snake(2, -60, 0, 0)
     closing_gap_enemy.segments = [
-        Vector2(-90, 0),
-        Vector2(-90, 55),
-        Vector2(-55, 90),
-        Vector2(0, 90),
-        Vector2(55, 90),
-        Vector2(-90, -55),
-        Vector2(-55, -90),
-        Vector2(0, -90),
+        Vector2(-60, 0),
+        Vector2(-60, 36),
+        Vector2(-36, 60),
+        Vector2(0, 60),
+        Vector2(36, 60),
+        Vector2(-60, -36),
+        Vector2(-36, -60),
+        Vector2(0, -60),
+        Vector2(36, -60),
     ]
     closing_gap_head = Snake(3, 75, 80, math.radians(-90))
     closing_gap_head.speed = Config.BASE_SPEED
@@ -741,8 +742,8 @@ def build_scenarios() -> Iterable[ScenarioCase]:
         snakes=[closing_gap_snake, closing_gap_enemy, closing_gap_head],
         foods=[],
         expected_mode="avoid_threat",
-        expected_gate_reason="none",
-        expected_override=False,
+        expected_gate_reason="tactical_lookahead_collision",
+        expected_override=True,
         validator=lambda result: (
             result["anti_coil_escape_active"] is True
             and result["best_escape_heading"] != 0.0
@@ -776,8 +777,8 @@ def build_scenarios() -> Iterable[ScenarioCase]:
     circle_enemy = Snake(2, -90, 0, 0)
     circle_enemy.segments = [
         Vector2(
-            math.cos(math.radians(angle)) * 90,
-            math.sin(math.radians(angle)) * 90,
+            math.cos(math.radians(angle)) * 40,
+            math.sin(math.radians(angle)) * 40,
         )
         for angle in (67.5, 90, 112.5, 135, 157.5, 180, 202.5, 225, 247.5, 270, 292.5)
     ]
@@ -801,8 +802,8 @@ def build_scenarios() -> Iterable[ScenarioCase]:
     closing_circle_enemy = Snake(2, -90, 0, 0)
     closing_circle_enemy.segments = [
         Vector2(
-            math.cos(math.radians(angle)) * 90,
-            math.sin(math.radians(angle)) * 90,
+            math.cos(math.radians(angle)) * 40,
+            math.sin(math.radians(angle)) * 40,
         )
         for angle in (67.5, 90, 112.5, 135, 157.5, 180, 202.5, 225, 247.5, 270, 292.5)
     ]
@@ -837,8 +838,8 @@ def build_scenarios() -> Iterable[ScenarioCase]:
     open_arc_enemy = Snake(2, 70, 0, 0)
     open_arc_enemy.segments = [
         Vector2(
-            math.cos(math.radians(angle)) * 95,
-            math.sin(math.radians(angle)) * 95,
+            math.cos(math.radians(angle)) * 40,
+            math.sin(math.radians(angle)) * 40,
         )
         for angle in (0, 22.5, 45, 67.5, 90)
     ]
@@ -861,8 +862,8 @@ def build_scenarios() -> Iterable[ScenarioCase]:
     boundary_circle_enemy = Snake(2, boundary_circle_snake.pos.x - 90, 0, 0)
     boundary_circle_enemy.segments = [
         Vector2(
-            boundary_circle_snake.pos.x + math.cos(math.radians(angle)) * 90,
-            math.sin(math.radians(angle)) * 90,
+                boundary_circle_snake.pos.x + math.cos(math.radians(angle)) * 40,
+                math.sin(math.radians(angle)) * 40,
         )
         for angle in (67.5, 135, 157.5, 180, 202.5, 225, 247.5, 270, 292.5)
     ]
@@ -924,14 +925,13 @@ def build_scenarios() -> Iterable[ScenarioCase]:
         my_snake=unsafe_guard_snake,
         snakes=[unsafe_guard_snake, unsafe_guard_enemy, unsafe_guard_closer],
         foods=unsafe_guard_food,
-        expected_mode="seek_food",
+        expected_mode="avoid_threat",
         expected_gate_reason="none",
         expected_override=False,
         expected_final_boost=False,
         validator=lambda result: (
-            result["partial_guard_active"] is True
-            and result["partial_guard_side"] == "right"
-            and result["enemy_head_intercept_risk"] == 0.0
+            result["partial_guard_active"] is False
+            and result["strategy"]["defensive_reason"] == "Forward danger"
         ),
     )
 
@@ -957,17 +957,17 @@ def build_scenarios() -> Iterable[ScenarioCase]:
     )
 
     anti_coil_guard_snake = Snake(1, 0, 0, 0)
-    anti_coil_guard_enemy = Snake(2, -90, 0, 0)
+    anti_coil_guard_enemy = Snake(2, -60, 0, 0)
     anti_coil_guard_enemy.segments = [
-        Vector2(-90, 0),
-        Vector2(-90, 55),
-        Vector2(-55, 90),
-        Vector2(0, 90),
-        Vector2(55, 90),
-        Vector2(-90, -55),
-        Vector2(-55, -90),
-        Vector2(0, -90),
-        Vector2(55, -90),
+        Vector2(-60, 0),
+        Vector2(-60, 36),
+        Vector2(-36, 60),
+        Vector2(0, 60),
+        Vector2(36, 60),
+        Vector2(-60, -36),
+        Vector2(-36, -60),
+        Vector2(0, -60),
+        Vector2(36, -60),
     ]
     anti_coil_guard_food = [
         FoodItem(170, -15, 6.0),

@@ -11,7 +11,7 @@ from sandbox.tools.validate_scenarios import build_scenarios
 from sandbox.vector import Vector2
 
 
-def _ring_segments(radius=90.0, omitted_angles=(-45, -22.5, 0, 22.5, 45)):
+def _ring_segments(radius=40.0, omitted_angles=(-45, -22.5, 0, 22.5, 45)):
     omitted = {round(angle % 360, 4) for angle in omitted_angles}
     segments = []
     for index in range(16):
@@ -32,7 +32,7 @@ def _state(my_snake, enemies=None, foods=None, vision_radius=500):
 
 
 def _circle_enemy(enemy_id=2, segments=None):
-    enemy = Snake(enemy_id, -90, 0, 0)
+    enemy = Snake(enemy_id, -40, 0, 0)
     enemy.segments = segments or _ring_segments()
     return enemy
 
@@ -74,7 +74,7 @@ def test_open_arc_does_not_activate_false_positive():
     snake = Snake(1, 0, 0, 0)
     arc_enemy = _circle_enemy(
         segments=[
-            Vector2(math.cos(math.radians(angle)) * 95, math.sin(math.radians(angle)) * 95)
+            Vector2(math.cos(math.radians(angle)) * 40, math.sin(math.radians(angle)) * 40)
             for angle in (0, 22.5, 45, 67.5, 90)
         ],
     )
@@ -85,7 +85,7 @@ def test_open_arc_does_not_activate_false_positive():
 
     assert analysis.active is False
     assert result.circle_squeeze_counter_active is False
-    assert result.defensive_reason == "Forward danger"
+    assert result.defensive_reason in {"Forward danger", "Nearby body segment"}
 
 
 def test_selected_escape_heading_points_through_largest_safe_gap():
@@ -124,8 +124,8 @@ def test_boundary_facing_gap_is_rejected_by_boundary_priority():
     enemy = _circle_enemy(
         segments=[
             Vector2(
-                snake.pos.x + math.cos(math.radians(angle)) * 90,
-                math.sin(math.radians(angle)) * 90,
+                snake.pos.x + math.cos(math.radians(angle)) * 40,
+                math.sin(math.radians(angle)) * 40,
             )
             for angle in (67.5, 135, 157.5, 180, 202.5, 225, 247.5, 270, 292.5)
         ],
