@@ -19,7 +19,11 @@ class PerceivedSnake:
     mass: float
     distance: float
     radius: float
+    kill_zone_radius: float = 0.0
+    encircling: bool = False
+    approach_vector: Vector2 = field(default_factory=lambda: Vector2(0.0, 0.0))
     speed: float = Config.BASE_SPEED
+    boosting: bool = False
     heading: float = 0.0
     wanted_heading: float | None = None
     velocity: Vector2 | None = None
@@ -41,6 +45,14 @@ class PerceivedThreat:
     persistent_frames: int = 1
     missing_frames: int = 0
     reacquired: bool = False
+
+
+@dataclass
+class PerceivedObstacle:
+    pos: Vector2
+    source_id: int
+    distance: float
+    radius: float
 
 
 @dataclass
@@ -78,7 +90,9 @@ class PerceptionState:
     nearest_threat: PerceivedThreat | None = None
     highest_threat: PerceivedThreat | None = None
     visible_threats: list[PerceivedThreat] = field(default_factory=list)
+    visible_obstacles: list[PerceivedObstacle] = field(default_factory=list)
     active_threat_count: int = 0
+    encircled: bool = False
     recent_missing_threats: list[RecentThreatTrack] = field(default_factory=list)
     persistent_threat_count: int = 0
     reacquired_threat_count: int = 0
@@ -93,8 +107,8 @@ class Perception:
     TRACK_MEMORY_TTL_FRAMES = 3
     PERSISTENT_THREAT_FRAMES = 2
     
-    def __init__(self, vision_radius: float = Config.AI_VISION_RADIUS):
-        self.vision_radius = vision_radius
+    def __init__(self, vision_radius: float | None = None):
+        self.vision_radius = Config.AI_VISION_RADIUS if vision_radius is None else vision_radius
         self._snake_memory: dict[int, TrackMemory] = {}
         self._threat_memory: dict[tuple[int, int | None], TrackMemory] = {}
 
@@ -122,14 +136,15 @@ class Perception:
 
         visible_snakes = []
         threats = []
+        obstacles = []
         observed_snakes: set[int] = set()
-        observed_threats: set[tuple[int, int | None]] = set()
         
         for s in snakes:
             if s.id == my_snake.id or not s.alive:
                 continue
                 
             dist_to_head = my_snake.pos.distance_to(s.pos)
+            enemy_radius = Config.get_radius(s.mass)
             if dist_to_head <= self.vision_radius:
                 snake_memory = self._update_track(
                     self._snake_memory,
@@ -137,64 +152,89 @@ class Perception:
                     s.pos,
                 )
                 observed_snakes.add(s.id)
+                enemy_speed = getattr(s, "speed", Config.BASE_SPEED)
+                enemy_heading = getattr(s, "angle", 0.0)
+                enemy_wanted_heading = getattr(s, "target_angle", getattr(s, "wang", None))
+                velocity = snake_memory.velocity or Vector2(
+                    math.cos(enemy_heading) * enemy_speed,
+                    math.sin(enemy_heading) * enemy_speed,
+                )
+                to_me_x = my_snake.pos.x - s.pos.x
+                to_me_y = my_snake.pos.y - s.pos.y
+                to_me_distance = math.hypot(to_me_x, to_me_y)
+                if to_me_distance > 0.0:
+                    unit_to_me = Vector2(to_me_x / to_me_distance, to_me_y / to_me_distance)
+                    closing_speed = max(0.0, velocity.x * unit_to_me.x + velocity.y * unit_to_me.y)
+                    approach_vector = Vector2(unit_to_me.x * closing_speed, unit_to_me.y * closing_speed)
+                else:
+                    approach_vector = Vector2(0.0, 0.0)
+                kill_zone_radius = enemy_radius + enemy_speed * 0.5
+                encircling = self._is_encircling(
+                    my_snake.pos,
+                    s.pos,
+                    enemy_heading,
+                    enemy_wanted_heading,
+                    enemy_speed,
+                    kill_zone_radius,
+                )
                 visible_snakes.append(PerceivedSnake(
                     id=s.id, 
                     head=s.pos.copy(), 
                     mass=s.mass, 
                     distance=dist_to_head, 
-                    radius=Config.get_radius(s.mass),
-                    speed=s.speed,
-                    heading=getattr(s, "angle", 0.0),
-                    wanted_heading=getattr(s, "target_angle", getattr(s, "wang", None)),
+                    radius=enemy_radius,
+                    kill_zone_radius=kill_zone_radius,
+                    encircling=encircling,
+                    approach_vector=approach_vector,
+                    speed=enemy_speed,
+                    boosting=getattr(s, "boosting", False),
+                    heading=enemy_heading,
+                    wanted_heading=enemy_wanted_heading,
+                    velocity=snake_memory.velocity,
+                    persistent_frames=snake_memory.persistent_frames,
+                    missing_frames=snake_memory.missing_frames,
+                    reacquired=snake_memory.reacquired,
+                ))
+                angle_to_threat = math.atan2(s.pos.y - my_snake.pos.y, s.pos.x - my_snake.pos.x)
+                angle_diff = self._normalize_angle(angle_to_threat - my_snake.angle)
+                in_forward_cone = abs(angle_diff) < self.FORWARD_CONE_ANGLE
+                score = (self.vision_radius - dist_to_head) * (2.0 if in_forward_cone else 1.0)
+                if encircling:
+                    score *= 1.5
+                threats.append(PerceivedThreat(
+                    pos=s.pos.copy(),
+                    source_id=s.id,
+                    distance=dist_to_head,
+                    score=score,
+                    angle_diff=angle_diff,
+                    in_forward_cone=in_forward_cone,
+                    radius=enemy_radius,
+                    segment_index=None,
                     velocity=snake_memory.velocity,
                     persistent_frames=snake_memory.persistent_frames,
                     missing_frames=snake_memory.missing_frames,
                     reacquired=snake_memory.reacquired,
                 ))
                 
-            # Treat enemy segments as threats
             for i, segment in enumerate(s.segments):
                 dist = my_snake.pos.distance_to(segment)
-                if dist <= self.vision_radius:
-                    threat_key = (s.id, i)
-                    threat_memory = self._update_track(
-                        self._threat_memory,
-                        threat_key,
-                        segment,
-                    )
-                    observed_threats.add(threat_key)
-                    # Calculate angle
-                    angle_to_threat = math.atan2(segment.y - my_snake.pos.y, segment.x - my_snake.pos.x)
-                    angle_diff = self._normalize_angle(angle_to_threat - my_snake.angle)
-                    
-                    in_forward_cone = abs(angle_diff) < self.FORWARD_CONE_ANGLE
-                    
-                    # Simple score: closer = higher score. Max base score is vision_radius
-                    base_score = self.vision_radius - dist
-                    
-                    # Threats in front score higher (2x multiplier)
-                    score = base_score * 2.0 if in_forward_cone else base_score
-                    
-                    threats.append(PerceivedThreat(
-                        pos=segment.copy(),
-                        source_id=s.id,
-                        distance=dist,
-                        score=score,
-                        angle_diff=angle_diff,
-                        in_forward_cone=in_forward_cone,
-                        radius=Config.get_radius(s.mass),
-                        segment_index=i,
-                        velocity=threat_memory.velocity,
-                        persistent_frames=threat_memory.persistent_frames,
-                        missing_frames=threat_memory.missing_frames,
-                        reacquired=threat_memory.reacquired,
-                    ))
+                if dist > self.vision_radius:
+                    continue
+                sample_stride = max(1, int(dist / max(1.0, Config.get_radius(my_snake.mass) * 4.0)))
+                if i % sample_stride != 0:
+                    continue
+                obstacles.append(PerceivedObstacle(
+                    pos=segment.copy(),
+                    source_id=s.id,
+                    distance=dist,
+                    radius=enemy_radius,
+                ))
                     
         self._age_missing_tracks(self._snake_memory, observed_snakes)
-        self._age_missing_tracks(self._threat_memory, observed_threats)
 
         # Sort threats by score descending (highest score first)
         threats.sort(key=lambda x: x.score, reverse=True)
+        obstacles.sort(key=lambda x: x.distance)
         
         highest_threat = threats[0] if threats else None
         
@@ -213,6 +253,12 @@ class Perception:
             for threat in threats
             if self._is_closing_track(my_snake.pos, threat.pos, threat.velocity)
         )
+        active_threat_count = sum(
+            1
+            for snake in visible_snakes
+            if snake.distance <= snake.kill_zone_radius * 3.0
+        )
+        encircled = self._is_encircled(my_snake.pos, obstacles, boundary_distance)
 
         return PerceptionState(
             my_id=my_snake.id,
@@ -227,13 +273,73 @@ class Perception:
             nearest_threat=nearest_threat,
             highest_threat=highest_threat,
             visible_threats=threats,
-            active_threat_count=len(threats),
+            visible_obstacles=obstacles,
+            active_threat_count=active_threat_count,
+            encircled=encircled,
             recent_missing_threats=recent_missing_threats,
             persistent_threat_count=persistent_threat_count,
             reacquired_threat_count=reacquired_threat_count,
             recent_missing_threat_count=len(recent_missing_threats),
             closing_threat_count=closing_threat_count,
         )
+
+    def _is_encircled(
+        self,
+        head: Vector2,
+        obstacles: list[PerceivedObstacle],
+        boundary_distance: float,
+    ) -> bool:
+        open_rays = 0
+        for index in range(8):
+            heading = index * math.tau / 8.0
+            ray_dx = math.cos(heading)
+            ray_dy = math.sin(heading)
+            first_hit = self._boundary_distance_along_ray(head, ray_dx, ray_dy)
+            for obstacle in obstacles:
+                tx = obstacle.pos.x - head.x
+                ty = obstacle.pos.y - head.y
+                along = tx * ray_dx + ty * ray_dy
+                if along <= 0.0 or along >= first_hit:
+                    continue
+                lateral = abs(-tx * ray_dy + ty * ray_dx)
+                if lateral <= obstacle.radius:
+                    first_hit = along
+            if first_hit > 1500.0:
+                open_rays += 1
+        return open_rays < 3 and boundary_distance > 0.0
+
+    @staticmethod
+    def _boundary_distance_along_ray(head: Vector2, ray_dx: float, ray_dy: float) -> float:
+        projection = head.x * ray_dx + head.y * ray_dy
+        distance_from_center_sq = head.x * head.x + head.y * head.y
+        radius_sq = Config.WORLD_RADIUS * Config.WORLD_RADIUS
+        discriminant = projection * projection + radius_sq - distance_from_center_sq
+        if discriminant <= 0.0:
+            return 0.0
+        return max(0.0, -projection + math.sqrt(discriminant))
+
+    @staticmethod
+    def _is_encircling(
+        my_head: Vector2,
+        enemy_head: Vector2,
+        enemy_heading: float,
+        enemy_wanted_heading: float | None,
+        enemy_speed: float,
+        kill_zone_radius: float,
+    ) -> bool:
+        wanted_heading = enemy_heading if enemy_wanted_heading is None else enemy_wanted_heading
+        turn_delta = abs(Perception._normalize_angle(wanted_heading - enemy_heading))
+        if turn_delta < math.radians(20.0):
+            return False
+        to_me_x = my_head.x - enemy_head.x
+        to_me_y = my_head.y - enemy_head.y
+        distance = math.hypot(to_me_x, to_me_y)
+        if distance > kill_zone_radius * 3.0:
+            return False
+        forward_x = math.cos(enemy_heading)
+        forward_y = math.sin(enemy_heading)
+        lateral = abs(-to_me_x * forward_y + to_me_y * forward_x)
+        return lateral <= max(kill_zone_radius, enemy_speed)
 
     @staticmethod
     def _update_track(

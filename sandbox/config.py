@@ -64,6 +64,17 @@ class Config:
     AI_COUNT: int = 15                    # Number of AI opponent snakes
     AI_RESPAWN_DELAY: float = 3.0         # Seconds before dead AI respawns
     AI_VISION_RADIUS: float = 400.0       # How far AI opponent can "see"
+    AI_BEHAVIOR_MODE: str = "normal"      # normal | shadow
+    AI_SHADOW_MARGIN: float = 70.0        # Desired distance behind a target snake
+    AI_SHADOW_BOOST_LAG_DISTANCE: float = 140.0
+    AI_SHADOW_BOOST_MAX_THREATS: int = 400
+    AI_SHADOW_BOOST_MIN_MASS: float = 80.0
+    AI_SHADOW_TARGET_STICKINESS: float = 900.0
+    AI_SHADOW_STALE_ERROR_DISTANCE: float = 2000.0
+    AI_SHADOW_STALE_FRAMES: int = 60
+    AI_SHADOW_SIDE_SWITCH_MARGIN: float = 180.0
+    AI_SHADOW_OFFSET_SWITCH_MARGIN: float = 90.0
+    AI_SHADOW_HEADING_JUMP_SUPPRESS_ANGLE: float = 1.2
 
     # ── Collision ────────────────────────────────────────────────────────
     GRID_CELL_SIZE: int = 200             # Spatial hash cell size (game units)

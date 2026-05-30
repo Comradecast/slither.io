@@ -5,7 +5,7 @@ from sandbox.snake import Snake
 from sandbox.food import FoodItem
 from sandbox.config import Config
 from sandbox.bot.perception import Perception, PerceivedThreat, PerceivedSnake
-from sandbox.bot.strategy import Strategy, StrategyMode
+from sandbox.bot.strategy import Strategy, StrategyMode, StrategyResult
 from sandbox.bot.steering import Steering
 from sandbox.bot.controller import BotController
 from sandbox.bot.safety_gate import SafetyGate
@@ -41,7 +41,7 @@ def test_perception_detects_enemy_threats_not_own_body():
     p = Perception(vision_radius=100)
     state = p.build(my_snake, [my_snake, enemy_snake], [])
     
-    assert state.active_threat_count == 2
+    assert state.active_threat_count == 1
     assert state.nearest_threat is not None
     assert state.nearest_threat.source_id == 2
     assert state.nearest_threat.distance == 50
@@ -225,7 +225,7 @@ def test_strategy_does_not_flag_non_crossing_projected_enemy():
 def test_safety_gate_overrides_projected_intercept():
     s = Snake(1, 0, 0, 0)
     s.speed = Config.BASE_SPEED
-    enemy = Snake(2, 75, 80, -math.pi / 2)
+    enemy = Snake(2, 130, 140, -math.pi / 2)
     enemy.speed = Config.BASE_SPEED
     enemy.segments = []
     state = Perception(vision_radius=200).build(s, [s, enemy], [])
@@ -379,6 +379,20 @@ def test_steering_valid_heading_avoid_threat():
     # In this case angle_diff is 0, so it steers left (my_angle - pi/2 = -pi/2)
     assert steer_result.heading == pytest.approx(-math.pi / 2)
 
+
+def test_steering_follows_pressure_escape_target_directly():
+    s = Snake(1, 0, 0, 0)
+    state = Perception(vision_radius=500).build(s, [s], [])
+    strat_result = StrategyResult(
+        mode=StrategyMode.AVOID_THREAT,
+        target_pos=Vector2(100, 0),
+        defensive_reason="Pressure escape",
+    )
+
+    steer_result = Steering().compute(strat_result, state)
+
+    assert steer_result.heading == pytest.approx(0.0)
+
 def test_controller_returns_action_no_boost():
     s = Snake(1, 0, 0, 0)
     s.speed = 5.0
@@ -390,6 +404,207 @@ def test_controller_returns_action_no_boost():
     assert hasattr(action, 'target_angle')
     assert hasattr(action, 'boost')
     assert not action.boost # 7. Controller does not boost by default
+
+
+def test_controller_applies_safety_gate_to_live_action():
+    s = Snake(1, 0, 0, 0)
+    s.speed = Config.BASE_SPEED
+    food = FoodItem(100, 0, 5.0)
+    enemy = Snake(2, 130, 140, -math.pi / 2)
+    enemy.speed = Config.BASE_SPEED
+    enemy.segments = []
+
+    controller = BotController(s)
+    action = controller.update([s, enemy], [food])
+
+    assert action.target_angle != pytest.approx(0.0)
+    assert s.target_angle == pytest.approx(action.target_angle)
+    assert controller.last_decision is not None
+    assert controller.last_decision["requested_heading"] == pytest.approx(0.0)
+    assert controller.last_decision["final_heading"] == pytest.approx(action.target_angle)
+    assert controller.last_decision["safety_gate_overridden"] is True
+    assert controller.last_decision["safety_gate_reason"] == "enemy_head_intercept"
+    assert not action.boost
+
+
+def test_controller_requests_escape_boost_for_clear_pressure_lane():
+    class PressureEscapeStrategy:
+        def decide(self, perception_state):
+            return StrategyResult(
+                mode=StrategyMode.AVOID_THREAT,
+                target_pos=Vector2(220, 0),
+                defensive_reason="Pressure escape",
+            )
+
+    s = Snake(1, 0, 0, 0)
+    s.mass = 500
+    s.speed = Config.BASE_SPEED
+    s.recompute_segments()
+    enemy = Snake(2, 0, 220, 0)
+    enemy.segments = [Vector2(index * 8, 220) for index in range(20)]
+    pressure_snakes = []
+    for index in range(BotController.ESCAPE_BOOST_THREAT_COUNT):
+        angle = math.radians(110 + index * 8)
+        pressure = Snake(20 + index, math.cos(angle) * 220, math.sin(angle) * 220, angle)
+        pressure.segments = []
+        pressure_snakes.append(pressure)
+
+    controller = BotController(s)
+    controller.strategy = PressureEscapeStrategy()
+    action = controller.update([s, enemy, *pressure_snakes], [])
+
+    assert controller.last_decision is not None
+    assert controller.last_decision["requested_boost"] is True
+    assert action.boost is True
+
+
+def test_controller_does_not_boost_into_dense_pressure_pocket():
+    class PressureEscapeStrategy:
+        def decide(self, perception_state):
+            return StrategyResult(
+                mode=StrategyMode.AVOID_THREAT,
+                target_pos=Vector2(220, 0),
+                defensive_reason="Pressure escape",
+            )
+
+    s = Snake(1, 0, 0, 0)
+    s.mass = 500
+    s.speed = Config.BASE_SPEED
+    s.recompute_segments()
+    enemy = Snake(2, 0, 220, 0)
+    enemy.segments = [Vector2(index * 4, 220) for index in range(90)]
+
+    controller = BotController(s)
+    controller.strategy = PressureEscapeStrategy()
+    action = controller.update([s, enemy], [])
+
+    assert controller.last_decision is not None
+    assert controller.last_decision["requested_boost"] is False
+    assert action.boost is False
+
+
+def test_controller_blocks_dense_multi_snake_pressure_boost_even_in_clear_lane():
+    class PressureEscapeStrategy:
+        def decide(self, perception_state):
+            return StrategyResult(
+                mode=StrategyMode.AVOID_THREAT,
+                target_pos=Vector2(220, 0),
+                defensive_reason="Pressure escape",
+            )
+
+    s = Snake(1, 0, 0, 0)
+    s.mass = 500
+    s.speed = Config.BASE_SPEED
+    s.recompute_segments()
+
+    upper = Snake(2, -180, 230, 0)
+    upper.segments = [Vector2(-220 + index * 4, 230) for index in range(45)]
+    lower = Snake(3, -180, -230, 0)
+    lower.segments = [Vector2(-220 + index * 4, -230) for index in range(45)]
+    dense_snakes = []
+    for index in range(BotController.ESCAPE_BOOST_MAX_THREAT_COUNT + 1):
+        angle = math.radians(95 + index * 6)
+        pressure = Snake(20 + index, math.cos(angle) * 220, math.sin(angle) * 220, angle)
+        pressure.segments = []
+        dense_snakes.append(pressure)
+
+    controller = BotController(s)
+    controller.strategy = PressureEscapeStrategy()
+    action = controller.update([s, upper, lower, *dense_snakes], [])
+
+    assert controller.last_decision is not None
+    assert controller.last_decision["active_threat_count"] > BotController.ESCAPE_BOOST_MAX_THREAT_COUNT
+    assert controller.last_decision["requested_boost"] is False
+    assert action.boost is False
+
+
+def test_controller_limits_escape_boost_to_short_burst():
+    class PressureEscapeStrategy:
+        def decide(self, perception_state):
+            return StrategyResult(
+                mode=StrategyMode.AVOID_THREAT,
+                target_pos=Vector2(220, 0),
+                defensive_reason="Pressure escape",
+            )
+
+    s = Snake(1, 0, 0, 0)
+    s.mass = 500
+    s.speed = Config.BASE_SPEED
+    s.recompute_segments()
+    enemy = Snake(2, 0, 220, 0)
+    enemy.segments = [Vector2(index * 8, 220) for index in range(20)]
+    pressure_snakes = []
+    for index in range(BotController.ESCAPE_BOOST_THREAT_COUNT):
+        angle = math.radians(110 + index * 8)
+        pressure = Snake(20 + index, math.cos(angle) * 220, math.sin(angle) * 220, angle)
+        pressure.segments = []
+        pressure_snakes.append(pressure)
+
+    controller = BotController(s)
+    controller.strategy = PressureEscapeStrategy()
+    actions = [controller.update([s, enemy, *pressure_snakes], []) for _ in range(9)]
+
+    assert [action.boost for action in actions[:4]] == [True] * 4
+    assert actions[4].boost is False
+
+
+def test_strategy_pressures_enemy_before_food_when_attack_lane_is_safe():
+    s = Snake(1, 0, 0, 0)
+    s.mass = 600
+    s.speed = 300
+    s.recompute_segments()
+    enemy = Snake(2, 150, -180, math.pi / 2)
+    enemy.mass = 300
+    enemy.segments = []
+    food = FoodItem(80, 0, 5.0)
+    state = Perception(vision_radius=800).build(s, [s, enemy], [food])
+
+    result = Strategy().decide(state)
+
+    assert result.mode == StrategyMode.PRESSURE_ATTACK
+    assert result.defensive_reason == "Pressure attack"
+    assert result.attack_target_enemy_id == 2
+    assert result.target_pos is not None
+    assert result.target_pos.y > enemy.pos.y
+
+
+def test_strategy_does_not_attack_when_enemy_is_too_close():
+    s = Snake(1, 0, 0, 0)
+    s.mass = 600
+    s.recompute_segments()
+    enemy = Snake(2, 80, 0, 0)
+    enemy.mass = 300
+    enemy.recompute_segments()
+    state = Perception(vision_radius=800).build(s, [s, enemy], [])
+
+    result = Strategy().decide(state)
+
+    assert result.mode != StrategyMode.PRESSURE_ATTACK
+
+
+def test_controller_does_not_boost_for_pressure_attack_lane():
+    class PressureAttackStrategy:
+        def decide(self, perception_state):
+            return StrategyResult(
+                mode=StrategyMode.PRESSURE_ATTACK,
+                target_pos=Vector2(220, 0),
+                defensive_reason="Pressure attack",
+            )
+
+    s = Snake(1, 0, 0, 0)
+    s.mass = 500
+    s.speed = Config.BASE_SPEED
+    s.recompute_segments()
+    enemy = Snake(2, 260, 120, 0)
+    enemy.segments = []
+
+    controller = BotController(s)
+    controller.strategy = PressureAttackStrategy()
+    action = controller.update([s, enemy], [])
+
+    assert controller.last_decision is not None
+    assert controller.last_decision["requested_boost"] is False
+    assert action.boost is False
 
 
 def test_strategy_evaluate_heading_uses_projected_enemy_snake():

@@ -18,6 +18,7 @@ from sandbox.tools.extract_telemetry_scenarios import _food_from_raw, _snake_fro
 DEFAULT_INPUT = Path("live_telemetry.jsonl")
 DEFAULT_OUTPUT = Path("reports/live_evaluation_summary.json")
 DEFAULT_FRAMES_OUTPUT = Path("reports/live_evaluation_frames.jsonl")
+DEATH_SENTINEL_SNAKE_ID = -1234
 
 
 @dataclass
@@ -110,6 +111,7 @@ class _SessionAccumulator:
         self.max_recent_missing_threat_count = 0
         self.max_closing_threat_count = 0
         self.perception = Perception(vision_radius=Config.AI_VISION_RADIUS)
+        self.strategy = Strategy()
 
     def add_frame(self, frame: dict) -> None:
         self.end_line = frame["source_line"]
@@ -232,6 +234,7 @@ def _evaluate_frame(
     row: dict,
     source_line: int,
     perception: Perception,
+    strategy: Strategy,
     max_snakes: int,
     max_food: int,
     max_segments_per_snake: int,
@@ -250,21 +253,46 @@ def _evaluate_frame(
         if isinstance(raw_food, dict) and "x" in raw_food and "y" in raw_food
     ]
     state = perception.build(my_snake, [my_snake, *enemies], foods)
-    strategy_result = Strategy().decide(state)
+    strategy_result = strategy.decide(state)
     steering_result = Steering().compute(strategy_result, state)
-    requested_boost = bool(row.get("action", {}).get("boost", False))
     action = row.get("action") if isinstance(row.get("action"), dict) else {}
+    decision = row.get("decision") if isinstance(row.get("decision"), dict) else None
     observed_heading = action.get("target_angle")
-    requested_heading = (
-        float(observed_heading)
-        if isinstance(observed_heading, (int, float))
-        else steering_result.heading
-    )
-    safe_angle, safe_boost, overridden, reason = SafetyGate().filter_action(
-        state,
-        requested_heading,
-        requested_boost,
-    )
+
+    if decision is not None:
+        requested_heading = decision.get("requested_heading", steering_result.heading)
+        requested_heading = (
+            float(requested_heading)
+            if isinstance(requested_heading, (int, float))
+            else steering_result.heading
+        )
+        final_heading = decision.get("final_heading", observed_heading)
+        safe_angle = (
+            float(final_heading)
+            if isinstance(final_heading, (int, float))
+            else requested_heading
+        )
+        requested_boost = bool(decision.get("requested_boost", False))
+        safe_boost = bool(decision.get("final_boost", action.get("boost", False)))
+        overridden = bool(decision.get("safety_gate_overridden", False))
+        reason = str(decision.get("safety_gate_reason", "none"))
+        strategy_mode = str(decision.get("strategy_mode", strategy_result.mode.value))
+        defensive_reason = decision.get("defensive_reason", strategy_result.defensive_reason)
+    else:
+        requested_boost = bool(action.get("boost", False))
+        requested_heading = (
+            float(observed_heading)
+            if isinstance(observed_heading, (int, float))
+            else steering_result.heading
+        )
+        safe_angle, safe_boost, overridden, reason = SafetyGate().filter_action(
+            state,
+            requested_heading,
+            requested_boost,
+        )
+        strategy_mode = strategy_result.mode.value
+        defensive_reason = strategy_result.defensive_reason
+
     heading_delta = None
     if isinstance(observed_heading, (int, float)):
         heading_delta = abs(_normalize_angle(float(observed_heading) - safe_angle))
@@ -274,8 +302,8 @@ def _evaluate_frame(
         "timestamp": _timestamp(row),
         "snake_id": int(raw_my_snake["id"]),
         "my_mass": my_snake.mass,
-        "strategy_mode": strategy_result.mode.value,
-        "strategy_defensive_reason": strategy_result.defensive_reason,
+        "strategy_mode": strategy_mode,
+        "strategy_defensive_reason": defensive_reason,
         "strategy_heading": steering_result.heading,
         "requested_heading": requested_heading,
         "final_heading": safe_angle,
@@ -416,6 +444,15 @@ def analyze_live_telemetry(
                 raw_my_snake = row["raw_data"]["my_snake"]
                 snake_id = int(raw_my_snake["id"])
                 timestamp = _timestamp(row)
+                if snake_id == DEATH_SENTINEL_SNAKE_ID:
+                    if current is not None:
+                        current.explicit_death_count += 1
+                        sessions.append(current.summary("death_sentinel"))
+                        stats.inferred_session_ends += 1
+                        stats.explicit_deaths += 1
+                        current = None
+                    continue
+
                 new_session_reason = None
                 if current is not None and snake_id != current.snake_id:
                     new_session_reason = "snake_id_changed"
@@ -443,6 +480,7 @@ def analyze_live_telemetry(
                     row,
                     source_line,
                     current.perception,
+                    current.strategy,
                     max_snakes=max_snakes,
                     max_food=max_food,
                     max_segments_per_snake=max_segments_per_snake,

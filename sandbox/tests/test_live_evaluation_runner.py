@@ -12,11 +12,12 @@ def _row(
     angle=0.0,
     action_angle=0.0,
     action_boost=False,
+    decision=None,
     snakes=None,
     foods=None,
     alive=True,
 ):
-    return {
+    row = {
         "timestamp": timestamp,
         "raw_data": {
             "my_snake": {
@@ -38,6 +39,9 @@ def _row(
             "boost": action_boost,
         },
     }
+    if decision is not None:
+        row["decision"] = decision
+    return row
 
 
 def _write_jsonl(path, rows):
@@ -107,6 +111,29 @@ def test_live_evaluation_splits_sessions_by_snake_id_and_timestamp_gap(tmp_path)
     ]
 
 
+def test_live_evaluation_treats_negative_sentinel_as_death_marker(tmp_path):
+    source = tmp_path / "telemetry.jsonl"
+    _write_jsonl(source, [
+        _row(snake_id=1, timestamp=1.0, mass=20.0),
+        _row(snake_id=-1234, timestamp=2.0, mass=20.0),
+        _row(snake_id=-1234, timestamp=3.0, mass=20.0),
+        _row(snake_id=2, timestamp=20.0, mass=10.0),
+    ])
+
+    summary = analyze_live_telemetry(
+        input_path=source,
+        output_path=tmp_path / "summary.json",
+        frames_output_path=tmp_path / "frames.jsonl",
+    )
+
+    assert summary.session_count == 2
+    assert summary.total_frames == 2
+    assert summary.explicit_death_count == 1
+    assert summary.inferred_session_end_count == 1
+    assert summary.sessions[0].inferred_end_reason == "death_sentinel"
+    assert summary.sessions[1].snake_id == 2
+
+
 def test_live_evaluation_counts_malformed_and_skipped_rows(tmp_path):
     source = tmp_path / "telemetry.jsonl"
     _write_jsonl(source, [
@@ -152,6 +179,37 @@ def test_live_evaluation_counts_safety_override_reasons(tmp_path):
     frame = json.loads((tmp_path / "frames.jsonl").read_text(encoding="utf-8").splitlines()[0])
     assert frame["was_overridden"] is True
     assert frame["gate_reason"] == "projected_collision"
+
+
+def test_live_evaluation_prefers_live_decision_receipt_when_present(tmp_path):
+    source = tmp_path / "telemetry.jsonl"
+    decision = {
+        "strategy_mode": "seek_food",
+        "defensive_reason": None,
+        "requested_heading": 0.0,
+        "final_heading": 1.25,
+        "requested_boost": False,
+        "final_boost": False,
+        "safety_gate_overridden": True,
+        "safety_gate_reason": "enemy_head_intercept",
+    }
+    _write_jsonl(source, [
+        _row(timestamp=1.0, action_angle=1.25, decision=decision),
+    ])
+
+    summary = analyze_live_telemetry(
+        input_path=source,
+        output_path=tmp_path / "summary.json",
+        frames_output_path=tmp_path / "frames.jsonl",
+    )
+
+    frame = json.loads((tmp_path / "frames.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert summary.override_count == 1
+    assert summary.aggregate_gate_reasons == {"enemy_head_intercept": 1}
+    assert summary.aggregate_strategy_modes == {"seek_food": 1}
+    assert frame["requested_heading"] == 0.0
+    assert frame["final_heading"] == 1.25
+    assert frame["observed_action_heading_delta"] == 0.0
 
 
 def test_live_evaluation_baseline_comparison_is_deterministic(tmp_path):

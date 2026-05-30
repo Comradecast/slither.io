@@ -19,7 +19,11 @@ class Steering:
             return SteeringResult(heading=math.atan2(dy, dx))
             
         elif strategy_res.mode == StrategyMode.AVOID_THREAT and strategy_res.target_pos:
-            if strategy_res.defensive_reason in {"Anti-coil escape", "Circle squeeze counter"}:
+            if strategy_res.defensive_reason in {
+                "Anti-coil escape",
+                "Circle squeeze counter",
+                "Pressure escape",
+            }:
                 dx = strategy_res.target_pos.x - perception.my_head.x
                 dy = strategy_res.target_pos.y - perception.my_head.y
                 return SteeringResult(heading=math.atan2(dy, dx))
@@ -41,6 +45,26 @@ class Steering:
             
         elif strategy_res.mode == StrategyMode.SEEK_FOOD and strategy_res.target_pos:
             # Steer towards food
+            dx = strategy_res.target_pos.x - perception.my_head.x
+            dy = strategy_res.target_pos.y - perception.my_head.y
+            return SteeringResult(heading=math.atan2(dy, dx))
+
+        elif strategy_res.mode == StrategyMode.RECOVER_AFTER_PRESSURE and strategy_res.target_pos:
+            dx = strategy_res.target_pos.x - perception.my_head.x
+            dy = strategy_res.target_pos.y - perception.my_head.y
+            return SteeringResult(heading=math.atan2(dy, dx))
+
+        elif strategy_res.mode == StrategyMode.PRESSURE_ATTACK and strategy_res.target_pos:
+            dx = strategy_res.target_pos.x - perception.my_head.x
+            dy = strategy_res.target_pos.y - perception.my_head.y
+            return SteeringResult(heading=math.atan2(dy, dx))
+
+        elif strategy_res.mode == StrategyMode.CONTESTED_SCAVENGE and strategy_res.target_pos:
+            dx = strategy_res.target_pos.x - perception.my_head.x
+            dy = strategy_res.target_pos.y - perception.my_head.y
+            return SteeringResult(heading=math.atan2(dy, dx))
+
+        elif strategy_res.mode == StrategyMode.SHADOW_TARGET and strategy_res.target_pos:
             dx = strategy_res.target_pos.x - perception.my_head.x
             dy = strategy_res.target_pos.y - perception.my_head.y
             return SteeringResult(heading=math.atan2(dy, dx))

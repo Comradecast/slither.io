@@ -108,6 +108,48 @@ def test_no_cluster_preserves_existing_food_selection():
     assert result.loot_cluster_score is None
 
 
+def test_contested_scavenge_targets_rich_mass_near_enemy_activity():
+    snake = Snake(1, 0, 0, 0)
+    snake.mass = 300
+    snake.recompute_segments()
+    enemy = Snake(2, 180, 65, 0)
+    enemy.mass = 250
+    enemy.segments = []
+    foods = [
+        FoodItem(185, 45, 8.0),
+        FoodItem(205, 52, 7.0),
+        FoodItem(192, 76, 6.0),
+        FoodItem(45, 0, 2.0),
+    ]
+    state = _state(snake, foods, [snake, enemy], vision_radius=500)
+
+    result = Strategy().decide(state)
+
+    assert result.mode == StrategyMode.CONTESTED_SCAVENGE
+    assert result.defensive_reason == "Contested scavenge"
+    assert result.scavenge_pressure_count == 1
+    assert result.loot_cluster_pellet_count == 3
+    assert result.loot_cluster_target_kind in {"center", "pellet", "contested_offset"}
+
+
+def test_contested_scavenge_backs_off_when_enemy_density_is_too_high():
+    snake = Snake(1, 0, 0, 0)
+    snake.mass = 300
+    snake.recompute_segments()
+    enemy = Snake(2, 130, 0, 0)
+    enemy.segments = [Vector2(90 + index * 2, 40) for index in range(220)]
+    foods = [
+        FoodItem(185, 45, 8.0),
+        FoodItem(205, 52, 7.0),
+        FoodItem(192, 76, 6.0),
+    ]
+    state = _state(snake, foods, [snake, enemy], vision_radius=500)
+
+    result = Strategy().decide(state)
+
+    assert result.mode != StrategyMode.CONTESTED_SCAVENGE
+
+
 def test_harness_includes_loot_cluster_scenarios():
     names = [scenario.name for scenario in build_scenarios()]
 

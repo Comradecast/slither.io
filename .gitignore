@@ -37,3 +37,4 @@ htmlcov/
 *.pyc
 
 reports/
+.aider*
