@@ -871,6 +871,8 @@ visible_food_count
 > Implementation note: Compact recording flattens `nearest_head_clearance`, `requested_heading_risk`, `final_heading_risk`, `fallback_materially_safer`, and `tactical_collision_chain_length` as top-level JSONL keys for live recording analysis. This is telemetry plumbing only; it does not change strategy behavior or implement titan assassin behavior.
 >
 > v0.30.0-live-safetygate-shadow-abort: A live death recording showed sustained `shadow_target` while SafetyGate repeatedly reported `projected_collision`, negative clearance, and high final heading risk. Controller now aborts `shadow_target` into recovery when `projected_collision_chain_length >= 12` and any of `nearest_body_clearance < 0`, `nearest_head_clearance < 0`, or `final_heading_risk >= 1.0` is true. The abort adds a short cooldown and records `shadow_abort_active`, `shadow_abort_reason`, and `shadow_abort_cooldown_remaining` for compact live recordings. This is a live-telemetry safety patch, not titan assassin behavior, hunting/intercept geometry, food scoring, boost policy, or threat-corridor tuning.
+>
+> v0.31.1-unified-scorer-emergency-control: Compact recording also includes emergency scorer override telemetry: `unified_scorer_override_active`, `unified_scorer_override_reason`, `unified_scorer_score_delta`, `unified_scorer_original_final_heading`, `unified_scorer_applied_heading`, and `unified_scorer_override_frames_count`. The scorer can override heading only during collision-pressure emergencies when its score beats the SafetyGate final heading by more than 50 points; boost policy remains unchanged.
 
 ---
 

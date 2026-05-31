@@ -443,6 +443,12 @@ def _build_compact_record(
         "unified_scorer_top_candidates": _compact_unified_candidates(
             decision.get("unified_scorer_top_candidates") if isinstance(decision, dict) else None
         ),
+        "unified_scorer_override_active": decision.get("unified_scorer_override_active") if isinstance(decision, dict) else None,
+        "unified_scorer_override_reason": decision.get("unified_scorer_override_reason") if isinstance(decision, dict) else None,
+        "unified_scorer_score_delta": decision.get("unified_scorer_score_delta") if isinstance(decision, dict) else None,
+        "unified_scorer_original_final_heading": decision.get("unified_scorer_original_final_heading") if isinstance(decision, dict) else None,
+        "unified_scorer_applied_heading": decision.get("unified_scorer_applied_heading") if isinstance(decision, dict) else None,
+        "unified_scorer_override_frames_count": decision.get("unified_scorer_override_frames_count") if isinstance(decision, dict) else None,
         "dominant_body_snake_id": decision.get("dominant_body_snake_id") if isinstance(decision, dict) else None,
         "gap_width_best": decision.get("gap_width_best") if isinstance(decision, dict) else None,
         "gap_width_delta_5": decision.get("gap_width_delta_5") if isinstance(decision, dict) else None,

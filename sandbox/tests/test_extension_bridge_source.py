@@ -237,6 +237,12 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
             "unified_scorer_final_score": 150.0,
             "unified_scorer_agrees_with_final": False,
             "unified_scorer_best_reason": "negative_body_clearance",
+            "unified_scorer_override_active": True,
+            "unified_scorer_override_reason": "negative_body_clearance",
+            "unified_scorer_score_delta": 250.0,
+            "unified_scorer_original_final_heading": 0.5,
+            "unified_scorer_applied_heading": 1.5,
+            "unified_scorer_override_frames_count": 4,
             "unified_scorer_top_candidates": [
                 {
                     "heading": 1.5,
@@ -281,6 +287,12 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["unified_scorer_final_score"] == 150.0
     assert record["unified_scorer_agrees_with_final"] is False
     assert record["unified_scorer_best_reason"] == "negative_body_clearance"
+    assert record["unified_scorer_override_active"] is True
+    assert record["unified_scorer_override_reason"] == "negative_body_clearance"
+    assert record["unified_scorer_score_delta"] == 250.0
+    assert record["unified_scorer_original_final_heading"] == 0.5
+    assert record["unified_scorer_applied_heading"] == 1.5
+    assert record["unified_scorer_override_frames_count"] == 4
     assert len(record["unified_scorer_top_candidates"]) == 3
     assert record["unified_scorer_top_candidates"][0]["heading"] == 1.5
     assert record["unified_scorer_top_candidates"][0]["nearest_body_clearance"] == 36.0
@@ -336,3 +348,9 @@ def test_compact_record_missing_quality_objects_keeps_flattened_keys_null():
     assert record["unified_scorer_agrees_with_final"] is None
     assert record["unified_scorer_best_reason"] is None
     assert record["unified_scorer_top_candidates"] == []
+    assert record["unified_scorer_override_active"] is None
+    assert record["unified_scorer_override_reason"] is None
+    assert record["unified_scorer_score_delta"] is None
+    assert record["unified_scorer_original_final_heading"] is None
+    assert record["unified_scorer_applied_heading"] is None
+    assert record["unified_scorer_override_frames_count"] is None

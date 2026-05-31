@@ -43,6 +43,7 @@ class BotController:
     SHADOW_ABORT_CLEARANCE_THRESHOLD = 0.0
     SHADOW_ABORT_RISK_THRESHOLD = 1.0
     SHADOW_ABORT_COOLDOWN_FRAMES = 30
+    UNIFIED_SCORER_EMERGENCY_SCORE_MARGIN = 50.0
 
     def __init__(self, snake, logger: GameLogger | None = None, metrics: MetricsTracker | None = None):
         self.snake = snake
@@ -59,6 +60,7 @@ class BotController:
         self._projected_collision_chain_length = 0
         self._tactical_collision_chain_length = 0
         self._shadow_abort_cooldown_remaining = 0
+        self._unified_scorer_override_frames_count = 0
 
     def update(self, snakes: list, food_items: list, tick: int = 0) -> BotAction:
         if not self.snake.alive:
@@ -126,7 +128,14 @@ class BotController:
             final_heading=action.target_angle,
             projected_collision_chain_length=self._projected_collision_chain_length,
             tactical_collision_chain_length=self._tactical_collision_chain_length,
+            gate_telemetry=gate_telemetry,
+            safety_gate_reason=gate_reason,
         )
+        if scorer_telemetry["unified_scorer_override_active"]:
+            action = BotAction(
+                target_angle=scorer_telemetry["unified_scorer_applied_heading"],
+                boost=action.boost,
+            )
         self.last_decision = {
             "strategy_mode": strategy_result.mode.value,
             "defensive_reason": strategy_result.defensive_reason,
@@ -392,6 +401,8 @@ class BotController:
         final_heading: float,
         projected_collision_chain_length: int,
         tactical_collision_chain_length: int,
+        gate_telemetry: dict[str, object],
+        safety_gate_reason: str,
     ) -> dict[str, object]:
         choice = self.unified_heading_scorer.choose(
             perception_state,
@@ -401,6 +412,22 @@ class BotController:
             projected_collision_chain_length=projected_collision_chain_length,
             tactical_collision_chain_length=tactical_collision_chain_length,
         )
+        score_delta = choice.selected_score - choice.final_heading_score.total_score
+        override_reason = self._unified_scorer_emergency_reason(
+            projected_collision_chain_length=projected_collision_chain_length,
+            tactical_collision_chain_length=tactical_collision_chain_length,
+            gate_telemetry=gate_telemetry,
+            safety_gate_reason=safety_gate_reason,
+        )
+        override_active = (
+            override_reason is not None
+            and score_delta > self.UNIFIED_SCORER_EMERGENCY_SCORE_MARGIN
+        )
+        if override_active:
+            self._unified_scorer_override_frames_count += 1
+        else:
+            self._unified_scorer_override_frames_count = 0
+        applied_heading = choice.selected_heading if override_active else final_heading
         agrees_with_final = (
             abs(
                 (
@@ -425,4 +452,47 @@ class BotController:
                 self._compact_heading_score(score)
                 for score in choice.top_candidates
             ],
+            "unified_scorer_override_active": override_active,
+            "unified_scorer_override_reason": override_reason if override_active else None,
+            "unified_scorer_score_delta": score_delta,
+            "unified_scorer_original_final_heading": final_heading,
+            "unified_scorer_applied_heading": applied_heading,
+            "unified_scorer_override_frames_count": self._unified_scorer_override_frames_count,
         }
+
+    def _unified_scorer_emergency_reason(
+        self,
+        *,
+        projected_collision_chain_length: int,
+        tactical_collision_chain_length: int,
+        gate_telemetry: dict[str, object],
+        safety_gate_reason: str,
+    ) -> str | None:
+        body_clearance = gate_telemetry.get("nearest_body_clearance")
+        if isinstance(body_clearance, (int, float)) and body_clearance < 0.0:
+            return "negative_body_clearance"
+
+        head_clearance = gate_telemetry.get("nearest_head_clearance")
+        if isinstance(head_clearance, (int, float)) and head_clearance < 0.0:
+            return "negative_head_clearance"
+
+        final_risk = gate_telemetry.get("final_heading_risk")
+        if isinstance(final_risk, (int, float)) and final_risk >= 1.0:
+            return "final_heading_risk"
+
+        if projected_collision_chain_length >= 3:
+            return "projected_chain"
+
+        if tactical_collision_chain_length >= 3:
+            return "tactical_chain"
+
+        if gate_telemetry.get("shadow_abort_active") is True:
+            return "shadow_abort_active"
+
+        if safety_gate_reason == "projected_collision":
+            return "safety_gate_projected_collision"
+
+        if safety_gate_reason == "tactical_lookahead_collision":
+            return "safety_gate_tactical_collision"
+
+        return None

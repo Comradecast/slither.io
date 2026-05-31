@@ -9,6 +9,7 @@ from sandbox.bot.strategy import Strategy, StrategyMode, StrategyResult
 from sandbox.bot.steering import Steering
 from sandbox.bot.controller import BotController
 from sandbox.bot.safety_gate import SafetyGate
+from sandbox.bot.unified_heading_scorer import HeadingScore, UnifiedHeadingChoice
 
 def test_perception_includes_snake_state():
     s = Snake(1, 100, 200, 1.5)
@@ -470,9 +471,10 @@ class _FixedShadowStrategy:
 
 
 class _SequenceSafetyGate:
-    def __init__(self, reasons, telemetry=None):
+    def __init__(self, reasons, telemetry=None, final_boost=False):
         self.reasons = list(reasons)
         self.telemetry = telemetry or {}
+        self.final_boost = final_boost
         self.last_telemetry = {}
 
     def filter_action(self, perception_state, requested_angle, requested_boost, **kwargs):
@@ -492,7 +494,98 @@ class _SequenceSafetyGate:
             "fallback_materially_safer": overridden if overridden else None,
         }
         self.last_telemetry.update(self.telemetry)
-        return requested_angle, False, overridden, reason
+        return requested_angle, self.final_boost, overridden, reason
+
+
+class _FixedUnifiedScorer:
+    def __init__(self, *, selected_heading=1.0, selected_score=200.0, final_score=100.0):
+        self.selected_heading = selected_heading
+        self.selected_score = selected_score
+        self.final_score = final_score
+
+    def choose(
+        self,
+        perception_state,
+        *,
+        current_heading,
+        requested_heading,
+        final_heading,
+        projected_collision_chain_length=0,
+        tactical_collision_chain_length=0,
+    ):
+        selected = HeadingScore(
+            heading=self.selected_heading,
+            total_score=self.selected_score,
+            body_clearance_score=0.0,
+            head_clearance_score=0.0,
+            projected_collision_score=0.0,
+            open_space_score=1.0,
+            boundary_score=1.0,
+            turn_cost_penalty=0.0,
+            collision_chain_penalty=0.0,
+            nearest_body_clearance=None,
+            nearest_head_clearance=None,
+            collision_risk=0.0,
+            enemy_head_intercept_risk=0.0,
+            reason=None,
+        )
+        final = HeadingScore(
+            heading=final_heading,
+            total_score=self.final_score,
+            body_clearance_score=0.0,
+            head_clearance_score=0.0,
+            projected_collision_score=0.0,
+            open_space_score=1.0,
+            boundary_score=1.0,
+            turn_cost_penalty=0.0,
+            collision_chain_penalty=0.0,
+            nearest_body_clearance=None,
+            nearest_head_clearance=None,
+            collision_risk=0.0,
+            enemy_head_intercept_risk=0.0,
+            reason=None,
+        )
+        current = HeadingScore(
+            heading=current_heading,
+            total_score=self.final_score,
+            body_clearance_score=0.0,
+            head_clearance_score=0.0,
+            projected_collision_score=0.0,
+            open_space_score=1.0,
+            boundary_score=1.0,
+            turn_cost_penalty=0.0,
+            collision_chain_penalty=0.0,
+            nearest_body_clearance=None,
+            nearest_head_clearance=None,
+            collision_risk=0.0,
+            enemy_head_intercept_risk=0.0,
+            reason=None,
+        )
+        requested = HeadingScore(
+            heading=requested_heading,
+            total_score=self.final_score,
+            body_clearance_score=0.0,
+            head_clearance_score=0.0,
+            projected_collision_score=0.0,
+            open_space_score=1.0,
+            boundary_score=1.0,
+            turn_cost_penalty=0.0,
+            collision_chain_penalty=0.0,
+            nearest_body_clearance=None,
+            nearest_head_clearance=None,
+            collision_risk=0.0,
+            enemy_head_intercept_risk=0.0,
+            reason=None,
+        )
+        return UnifiedHeadingChoice(
+            selected_heading=self.selected_heading,
+            selected_score=self.selected_score,
+            current_heading_score=current,
+            requested_heading_score=requested,
+            final_heading_score=final,
+            best_heading_score=selected,
+            top_candidates=[selected, final, current],
+        )
 
 
 def test_projected_collision_chain_increments_and_resets():
@@ -645,6 +738,150 @@ def test_shadow_abort_cooldown_prevents_immediate_shadow_reentry():
     assert controller.last_decision["strategy_mode"] == StrategyMode.RECOVER_AFTER_PRESSURE.value
     assert controller.last_decision["shadow_abort_active"] is True
     assert controller.last_decision["shadow_abort_reason"] == "cooldown"
+
+
+def _unified_override_controller(*, safety_reasons=None, telemetry=None, scorer=None, final_boost=False):
+    s = Snake(1, 0, 0, 0)
+    controller = BotController(s)
+    controller.strategy = _FixedStrategy()
+    controller.safety_gate = _SequenceSafetyGate(
+        safety_reasons or ["none"],
+        telemetry or {},
+        final_boost=final_boost,
+    )
+    controller.unified_heading_scorer = scorer or _FixedUnifiedScorer()
+    return controller, s
+
+
+def test_unified_scorer_does_not_override_normal_frame_even_when_better():
+    controller, s = _unified_override_controller(
+        scorer=_FixedUnifiedScorer(selected_heading=1.25, selected_score=200.0, final_score=100.0),
+    )
+
+    action = controller.update([s], [])
+
+    assert controller.last_decision["unified_scorer_override_active"] is False
+    assert controller.last_decision["unified_scorer_override_reason"] is None
+    assert action.target_angle == pytest.approx(0.0)
+    assert controller.last_decision["final_heading"] == pytest.approx(0.0)
+
+
+def test_unified_scorer_overrides_projected_collision_emergency_when_materially_better():
+    controller, s = _unified_override_controller(
+        safety_reasons=["projected_collision"],
+        scorer=_FixedUnifiedScorer(selected_heading=1.25, selected_score=200.0, final_score=100.0),
+    )
+
+    action = controller.update([s], [])
+
+    assert controller.last_decision["unified_scorer_override_active"] is True
+    assert (
+        controller.last_decision["unified_scorer_override_reason"]
+        == "safety_gate_projected_collision"
+    )
+    assert controller.last_decision["unified_scorer_score_delta"] == pytest.approx(100.0)
+    assert action.target_angle == pytest.approx(1.25)
+    assert controller.last_decision["final_heading"] == pytest.approx(1.25)
+    assert controller.last_decision["unified_scorer_original_final_heading"] == pytest.approx(0.0)
+    assert controller.last_decision["unified_scorer_applied_heading"] == pytest.approx(1.25)
+
+
+def test_unified_scorer_overrides_negative_body_clearance_emergency():
+    controller, s = _unified_override_controller(
+        telemetry={"nearest_body_clearance": -1.0},
+        scorer=_FixedUnifiedScorer(selected_heading=1.0, selected_score=200.0, final_score=100.0),
+    )
+
+    controller.update([s], [])
+
+    assert controller.last_decision["unified_scorer_override_active"] is True
+    assert controller.last_decision["unified_scorer_override_reason"] == "negative_body_clearance"
+
+
+def test_unified_scorer_overrides_negative_head_clearance_emergency():
+    controller, s = _unified_override_controller(
+        telemetry={"nearest_body_clearance": 10.0, "nearest_head_clearance": -1.0},
+        scorer=_FixedUnifiedScorer(selected_heading=1.0, selected_score=200.0, final_score=100.0),
+    )
+
+    controller.update([s], [])
+
+    assert controller.last_decision["unified_scorer_override_active"] is True
+    assert controller.last_decision["unified_scorer_override_reason"] == "negative_head_clearance"
+
+
+def test_unified_scorer_overrides_final_heading_risk_emergency():
+    controller, s = _unified_override_controller(
+        telemetry={
+            "nearest_body_clearance": 10.0,
+            "nearest_head_clearance": 10.0,
+            "final_heading_risk": 1.0,
+        },
+        scorer=_FixedUnifiedScorer(selected_heading=1.0, selected_score=200.0, final_score=100.0),
+    )
+
+    controller.update([s], [])
+
+    assert controller.last_decision["unified_scorer_override_active"] is True
+    assert controller.last_decision["unified_scorer_override_reason"] == "final_heading_risk"
+
+
+def test_unified_scorer_does_not_override_below_score_margin():
+    controller, s = _unified_override_controller(
+        safety_reasons=["projected_collision"],
+        scorer=_FixedUnifiedScorer(
+            selected_heading=1.0,
+            selected_score=149.0,
+            final_score=100.0,
+        ),
+    )
+
+    action = controller.update([s], [])
+
+    assert controller.last_decision["unified_scorer_score_delta"] == pytest.approx(49.0)
+    assert controller.last_decision["unified_scorer_override_active"] is False
+    assert action.target_angle == pytest.approx(0.0)
+
+
+def test_unified_scorer_override_keeps_safety_gate_boost_value():
+    controller, s = _unified_override_controller(
+        safety_reasons=["projected_collision"],
+        scorer=_FixedUnifiedScorer(selected_heading=1.0, selected_score=200.0, final_score=100.0),
+        final_boost=True,
+    )
+
+    action = controller.update([s], [])
+
+    assert controller.last_decision["unified_scorer_override_active"] is True
+    assert action.target_angle == pytest.approx(1.0)
+    assert action.boost is True
+    assert controller.last_decision["final_boost"] is True
+
+
+def test_unified_scorer_override_frame_count_increments_and_resets():
+    s = Snake(1, 0, 0, 0)
+    controller = BotController(s)
+    controller.strategy = _FixedStrategy()
+    controller.safety_gate = _SequenceSafetyGate([
+        "projected_collision",
+        "projected_collision",
+        "none",
+    ])
+    controller.unified_heading_scorer = _FixedUnifiedScorer(
+        selected_heading=1.0,
+        selected_score=200.0,
+        final_score=100.0,
+    )
+
+    controller.update([s], [])
+    assert controller.last_decision["unified_scorer_override_frames_count"] == 1
+
+    controller.update([s], [])
+    assert controller.last_decision["unified_scorer_override_frames_count"] == 2
+
+    controller.update([s], [])
+    assert controller.last_decision["unified_scorer_override_active"] is False
+    assert controller.last_decision["unified_scorer_override_frames_count"] == 0
 
 
 def test_missing_scale_body_data_does_not_crash_telemetry():

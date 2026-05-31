@@ -2,9 +2,11 @@
 
 ## v0.31.0-unified-heading-scorer
 
-Phase A adds a telemetry-only `UnifiedHeadingScorer`. It evaluates candidate headings with one continuous score and records what it would have selected, but current live behavior is unchanged: Strategy, Steering, SafetyGate, boost decisions, and the final browser command still follow the existing pipeline.
+Phase A added a telemetry-only `UnifiedHeadingScorer`. It evaluates candidate headings with one continuous score and records what it would have selected.
 
-The scorer exists to replace rule-cascade reasoning later, after validation against official Slither.io recordings. It is intended to expose frames where boolean gates disagree, such as `final_heading_risk == 0` while body clearance remains negative or unsafe.
+Phase B enables a narrow emergency-control handoff. Current behavior still begins with Strategy, Steering, and SafetyGate. Normal cruising remains controlled by that existing path. After SafetyGate chooses its final heading, the scorer may override heading only during collision-pressure emergencies and only when its selected score is materially better.
+
+The scorer exists to replace rule-cascade reasoning later, after validation against official Slither.io recordings. It is intended to expose and now narrowly respond to frames where boolean gates disagree, such as `final_heading_risk == 0` while body clearance remains negative or unsafe.
 
 The scorer samples 32 headings around the full circle plus current, requested, and final SafetyGate headings. It records compact telemetry for the selected heading, current/requested/final scores, final-heading agreement, best reason, and the top three candidates.
 
@@ -24,3 +26,39 @@ collision_chain_penalty
 Named constants in `UnifiedHeadingScorer` weight these terms. Negative or very low clearance is penalized even when the existing heading evaluator reports `collision_risk == 0`.
 
 This is not titan assassin behavior, hunting/intercept geometry, boost-policy tuning, food scoring, or threat-corridor tuning.
+
+## v0.31.1-unified-scorer-emergency-control
+
+Emergency heading override is active only when one of these collision-pressure signals is present:
+
+```text
+projected_collision_chain_length >= 3
+tactical_collision_chain_length >= 3
+shadow_abort_active == true
+nearest_body_clearance < 0
+nearest_head_clearance < 0
+final_heading_risk >= 1.0
+safety_gate_reason == projected_collision
+safety_gate_reason == tactical_lookahead_collision
+```
+
+The scorer may override only when:
+
+```text
+unified_scorer_selected_score > unified_scorer_final_score + 50.0
+```
+
+When active, the scorer controls heading only. Boost remains the SafetyGate-selected boost value. `final_heading` records the applied heading, while `unified_scorer_original_final_heading` records the pre-override SafetyGate heading.
+
+Additional telemetry:
+
+```text
+unified_scorer_override_active
+unified_scorer_override_reason
+unified_scorer_score_delta
+unified_scorer_original_final_heading
+unified_scorer_applied_heading
+unified_scorer_override_frames_count
+```
+
+The next live validation question is whether `nearest_body_clearance` improves, or at least degrades more slowly, after scorer override activates. If clearance still worsens under scorer control, do not expand control; recalibrate scorer weights first.
