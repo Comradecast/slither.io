@@ -328,6 +328,17 @@ def _compact_fallback_quality(quality: object) -> dict[str, object] | None:
     }
 
 
+def _dict_get(value: object, key: str) -> object | None:
+    return value.get(key) if isinstance(value, dict) else None
+
+
+def _first_not_none(*values: object) -> object | None:
+    for value in values:
+        if value is not None:
+            return value
+    return None
+
+
 def _build_compact_record(
     *,
     source: str,
@@ -339,6 +350,9 @@ def _build_compact_record(
     my_snake = raw_data.get("my_snake") if isinstance(raw_data.get("my_snake"), dict) else {}
     snakes = raw_data.get("snakes") if isinstance(raw_data.get("snakes"), list) else []
     foods = raw_data.get("foods") if isinstance(raw_data.get("foods"), list) else []
+    requested_quality = decision.get("requested_heading_quality") if isinstance(decision, dict) else None
+    final_quality = decision.get("final_heading_quality") if isinstance(decision, dict) else None
+    fallback_quality = decision.get("safetygate_fallback_quality") if isinstance(decision, dict) else None
     compact = {
         "timestamp": time.time(),
         "source": source,
@@ -366,10 +380,23 @@ def _build_compact_record(
         "far_threat_count": decision.get("far_threat_count") if isinstance(decision, dict) else None,
         "closing_threat_count": decision.get("closing_threat_count") if isinstance(decision, dict) else None,
         "nearest_body_clearance": decision.get("nearest_body_clearance") if isinstance(decision, dict) else None,
-        "nearest_head_clearance": decision.get("nearest_head_clearance") if isinstance(decision, dict) else None,
-        "requested_heading_risk": decision.get("requested_heading_risk") if isinstance(decision, dict) else None,
-        "final_heading_risk": decision.get("final_heading_risk") if isinstance(decision, dict) else None,
-        "fallback_materially_safer": decision.get("fallback_materially_safer") if isinstance(decision, dict) else None,
+        "nearest_head_clearance": _first_not_none(
+            decision.get("nearest_head_clearance") if isinstance(decision, dict) else None,
+            _dict_get(requested_quality, "nearest_head_clearance"),
+            _dict_get(final_quality, "nearest_head_clearance"),
+        ),
+        "requested_heading_risk": _first_not_none(
+            decision.get("requested_heading_risk") if isinstance(decision, dict) else None,
+            _dict_get(requested_quality, "collision_risk"),
+        ),
+        "final_heading_risk": _first_not_none(
+            decision.get("final_heading_risk") if isinstance(decision, dict) else None,
+            _dict_get(final_quality, "collision_risk"),
+        ),
+        "fallback_materially_safer": _first_not_none(
+            decision.get("fallback_materially_safer") if isinstance(decision, dict) else None,
+            _dict_get(fallback_quality, "materially_safer"),
+        ),
         "nearest_body_clearance_delta_5": decision.get("nearest_body_clearance_delta_5") if isinstance(decision, dict) else None,
         "nearest_body_clearance_delta_15": decision.get("nearest_body_clearance_delta_15") if isinstance(decision, dict) else None,
         "escape_progress_score": decision.get("escape_progress_score") if isinstance(decision, dict) else None,
@@ -384,9 +411,9 @@ def _build_compact_record(
         "best_gap_closing_rate": decision.get("best_gap_closing_rate") if isinstance(decision, dict) else None,
         "trap_basin_id": decision.get("trap_basin_id") if isinstance(decision, dict) else None,
         "recent_basin_reentry": decision.get("recent_basin_reentry") if isinstance(decision, dict) else None,
-        "requested_heading_quality": _compact_heading_quality(decision.get("requested_heading_quality")) if isinstance(decision, dict) else None,
-        "final_heading_quality": _compact_heading_quality(decision.get("final_heading_quality")) if isinstance(decision, dict) else None,
-        "safetygate_fallback_quality": _compact_fallback_quality(decision.get("safetygate_fallback_quality")) if isinstance(decision, dict) else None,
+        "requested_heading_quality": _compact_heading_quality(requested_quality),
+        "final_heading_quality": _compact_heading_quality(final_quality),
+        "safetygate_fallback_quality": _compact_fallback_quality(fallback_quality),
         "visible_food_count": decision.get("visible_food_count") if isinstance(decision, dict) else None,
         "visible_snake_count": decision.get("visible_snake_count") if isinstance(decision, dict) else None,
         "raw_food_count": len(foods),

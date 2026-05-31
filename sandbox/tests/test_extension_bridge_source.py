@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from sandbox.extension_bridge.bot_bridge import (
+    _build_compact_record,
     activate_runtime_client,
     apply_runtime_behavior_mode,
     enemy_snakes_from_browser_payloads,
@@ -213,3 +214,70 @@ def test_injected_payload_captures_live_facts_and_excludes_player_from_enemies()
     assert "sct: finiteNumberOrNull(s.sct)" in source
     assert "fam: finiteNumberOrNull(s.fam)" in source
     assert "if (!s || s === window.slither) continue;" in source
+
+
+def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
+    record = _build_compact_record(
+        source="bot_control",
+        raw_data={"my_snake": {"id": 1}, "snakes": [], "foods": []},
+        decision={
+            "nearest_head_clearance": 18.0,
+            "requested_heading_risk": 1.5,
+            "final_heading_risk": 0.25,
+            "fallback_materially_safer": False,
+            "tactical_collision_chain_length": 3,
+            "projected_collision_chain_length": 2,
+            "requested_heading_quality": {"collision_risk": 1.0},
+            "final_heading_quality": {"collision_risk": 0.0},
+            "safetygate_fallback_quality": {"materially_safer": False},
+        },
+        action=None,
+    )
+
+    assert record["nearest_head_clearance"] == 18.0
+    assert record["requested_heading_risk"] == 1.5
+    assert record["final_heading_risk"] == 0.25
+    assert record["fallback_materially_safer"] is False
+    assert record["tactical_collision_chain_length"] == 3
+    assert record["projected_collision_chain_length"] == 2
+
+
+def test_compact_record_flattens_safety_gate_fields_from_nested_quality_fallbacks():
+    record = _build_compact_record(
+        source="bot_control",
+        raw_data={"my_snake": {"id": 1}, "snakes": [], "foods": []},
+        decision={
+            "requested_heading_quality": {
+                "collision_risk": 0.75,
+                "nearest_head_clearance": 22.0,
+            },
+            "final_heading_quality": {
+                "collision_risk": 0.25,
+                "nearest_head_clearance": 30.0,
+            },
+            "safetygate_fallback_quality": {"materially_safer": True},
+        },
+        action=None,
+    )
+
+    assert record["nearest_head_clearance"] == 22.0
+    assert record["requested_heading_risk"] == 0.75
+    assert record["final_heading_risk"] == 0.25
+    assert record["fallback_materially_safer"] is True
+    assert "tactical_collision_chain_length" in record
+    assert record["tactical_collision_chain_length"] is None
+
+
+def test_compact_record_missing_quality_objects_keeps_flattened_keys_null():
+    record = _build_compact_record(
+        source="bot_control",
+        raw_data={"my_snake": {"id": 1}, "snakes": [], "foods": []},
+        decision={},
+        action=None,
+    )
+
+    assert record["nearest_head_clearance"] is None
+    assert record["requested_heading_risk"] is None
+    assert record["final_heading_risk"] is None
+    assert record["fallback_materially_safer"] is None
+    assert record["tactical_collision_chain_length"] is None
