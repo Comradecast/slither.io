@@ -1,0 +1,1010 @@
+# Slither.io Browser Bridge Reference and Schema Cleanup Notes
+
+> Validation status: checked against the current repo at `C:\dev\slither.io` on 2026-05-31.
+> The original content below is retained. Validation and gap notes are marked with `Repo validation`, `Repo note`, or `Implementation note`.
+> This document is a human-readable reference, not the strict machine-readable schema contract. A future `docs/browser_bridge_schema.generated.json` should be treated as the generated source of truth once it exists.
+
+## Document Scope
+
+This file intentionally separates three different kinds of information:
+
+* **Current implementation:** fields and commands that exist in the repo today.
+* **Derived bot concepts:** perception, strategy, SafetyGate, and telemetry concepts built from the bridge data.
+* **Planned schema cleanup:** recommended generated schema, missing telemetry fields, and naming improvements.
+
+## Purpose
+
+The browser is where the live Slither.io game exists. The Python bot does not naturally know where the player is, where enemy snakes are, where food is, or whether a collision is about to happen. The browser-side extension exists to expose that live game state to Python in a structured way.
+
+The browser side is not the “brain” of the bot. It is the sensor and actuator layer.
+
+The Python side remains responsible for:
+
+* perception processing
+* threat classification
+* food scoring
+* strategy mode selection
+* safety gate override logic
+* steering choice
+* boost policy
+* telemetry logging
+* testable bot behavior
+
+The browser side is responsible for:
+
+* reading game state from the Slither.io page
+* converting page objects into a stable JSON frame
+* sending that frame to Python
+* receiving steering/boost commands
+* applying those commands back into the page
+
+---
+
+# 1. Current Implementation
+
+This section describes what the repo actually does today.
+
+## 1.1 Actual Browser-to-Python Frame
+
+`sandbox/extension_runtime/inject.js` sends a JSON object to `ws://localhost:8765`. The current top-level keys are:
+
+The fields in this section are the current bridge contract, not necessarily the raw Slither.io internal variable names. Python code should depend on these normalized bridge fields, not on page internals directly.
+
+| Field | Current status | Notes |
+| --- | --- | --- |
+| `my_snake` | Current | Object when alive; `null` in a death/session event frame. |
+| `snakes` | Current | List of other visible snakes. The player snake is excluded. |
+| `foods` | Current | List of food pellets and preys, with preys tagged by `is_prey`. |
+| `map_radius` | Current | Usually `window.grd || 40000`; Python recenters coordinates around this. |
+| `control` | Current | Bot enabled, recording enabled, and behavior mode. |
+| `session_event` | Optional current | Used for death events during recording. |
+
+### `my_snake`
+
+Current fields emitted by `inject.js`:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Browser snake id. |
+| `x`, `y` | Raw Slither world position. |
+| `angle` | Current heading from `window.slither.ang`. |
+| `wang` | Wanted heading from `window.slither.wang`. |
+| `speed` | Current browser speed from `window.slither.sp`. |
+| `control_x`, `control_y` | Current browser input vector from `window.xm` / `window.ym`. |
+| `control_heading` | Derived input heading from `atan2(window.ym, window.xm)`. |
+| `inferred_boosting` | Boolean inferred from speed greater than `6.5`. |
+| `mass` | Current mass estimate from `sct * 15`, otherwise `15`. |
+| `trail` | List of body points from `window.slither.pts`, each with `x` and `y`. |
+
+### `snakes`
+
+Current enemy snake fields emitted by `inject.js`:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Enemy snake id. |
+| `x`, `y` | Raw enemy head position. |
+| `angle` | Current enemy heading. |
+| `wang` | Enemy wanted heading. |
+| `speed` | Enemy speed. |
+| `mass` | Enemy mass estimate from `sct * 15`, otherwise `15`. |
+| `dead` | Browser dead flag. |
+| `trail` | Enemy body points from `s.pts`, each with `x` and `y`. |
+
+### `foods`
+
+Current food fields emitted by `inject.js`:
+
+| Field | Meaning |
+| --- | --- |
+| `x`, `y` | Raw food/prey position. |
+| `value` | Food size or prey value. |
+| `is_prey` | Optional boolean for entries sourced from `window.preys`. |
+
+### `control`
+
+Current control fields emitted by `inject.js`:
+
+| Field | Meaning |
+| --- | --- |
+| `bot_enabled` | Whether Python should drive the snake. |
+| `recording_enabled` | Whether session recording should be active. |
+| `behavior_mode` | `normal` or `shadow`. |
+
+## 1.2 Python Bridge Normalization
+
+`sandbox/extension_bridge/bot_bridge.py` converts the raw browser payload into sandbox objects before calling `BotController.update()`:
+
+* `my_snake` becomes a `Snake`.
+* `snakes` become enemy `Snake` objects.
+* `foods` become `FoodItem` objects.
+* Coordinates are shifted by subtracting `map_radius`.
+* Dead enemy snakes are filtered out.
+* Trail points become `Vector2` body segments.
+
+Live bridge overrides currently set:
+
+```text
+Config.WORLD_RADIUS = map_radius
+Config.AI_VISION_RADIUS = 3000.0
+Config.AI_THREAT_VISION_RADIUS = 6500.0
+Config.BASE_RADIUS = 40.0
+```
+
+Implementation note: `AI_THREAT_VISION_RADIUS` is not declared in `sandbox/config.py`; it is dynamically attached during live bridge execution.
+
+## 1.3 Actual Python-to-Browser Command
+
+The current response from `bot_bridge.py` can include:
+
+| Field | Meaning |
+| --- | --- |
+| `target_x`, `target_y` | Browser-space target point 1000 units along the selected heading. |
+| `boost` | Whether the browser should call `window.setAcceleration(1)`. |
+| `decision` | Debug/telemetry metadata from `BotController.last_decision`. |
+| `bot_enabled` | Echoed current bot state. |
+| `recording_enabled` | Echoed current recording state. |
+| `observe_only` | True when bot control is disabled. |
+| `behavior_mode` | Echoed current behavior mode. |
+| `recording_stopped`, `recording_path` | Optional recording lifecycle fields. |
+
+`inject.js` applies the command by setting:
+
+```text
+window.xm = target_x - window.slither.xx
+window.ym = target_y - window.slither.yy
+window.setAcceleration(boost ? 1 : 0)
+```
+
+## 1.4 Actual Decision Telemetry and Recording Gaps
+
+`BotController.last_decision` currently includes:
+
+```text
+strategy_mode
+defensive_reason
+target_position
+requested_heading
+final_heading
+requested_boost
+final_boost
+shadow_target_id
+shadow_distance_error
+shadow_target_heading
+shadow_target_boosting
+shadow_requested_boost
+safety_gate_overridden
+safety_gate_reason
+active_threat_count
+visible_food_count
+visible_snake_count
+closing_threat_count
+persistent_threat_count
+recent_missing_threat_count
+reacquired_threat_count
+```
+
+`bot_bridge.py` can record additional compact telemetry keys, but some are currently placeholders unless future controller/strategy/safety outputs populate them. Examples include:
+
+```text
+immediate_threat_count
+medium_threat_count
+far_threat_count
+nearest_body_clearance
+projected_collision_chain_length
+gap_width_best
+trap_basin_id
+requested_heading_quality
+final_heading_quality
+safetygate_fallback_quality
+```
+
+## 1.5 Actual Strategy Modes
+
+Current `StrategyMode` enum values are:
+
+```text
+wander
+seek_food
+avoid_boundary
+avoid_threat
+recover_after_pressure
+pressure_attack
+contested_scavenge
+shadow_target
+```
+
+Terms such as immediate body clearance, pressure escape, anti-coil escape, circle squeeze counter, terminal clearance, and fallback quality should be treated as behaviors, defensive reasons, safety decisions, or planned telemetry unless they are explicitly added to the enum.
+
+---
+
+# 2. Derived Bot Concepts and Existing Notes
+
+The sections below preserve the original conceptual explanation and validation notes. They explain why the bridge exists and how the bot uses the data, but they should not be read as an exact current schema contract.
+
+## 2.1 Browser-Side Layers
+
+### 2.1.1 Slither.io page world
+
+This is the actual game page. It owns the real game objects.
+
+This includes:
+
+* the player snake
+* enemy snakes
+* food pellets
+* visible map area
+* canvas rendering state
+* game tick state
+* input handling
+* camera/view transform
+* session/life state
+
+The page world is the only place where the real live game state exists.
+
+---
+
+### 2.1.2 Injected script
+
+The injected script runs inside or alongside the Slither.io page and reads the page’s JavaScript-accessible state.
+
+In our project this is conceptually represented by:
+
+```text
+sandbox/extension_runtime/inject.js
+```
+
+Its job is to read browser/game state and produce a bot-readable snapshot.
+
+It should avoid making strategic decisions. Its role is extraction and command application.
+
+---
+
+### 2.1.3 Extension bridge
+
+The extension bridge moves data between the page and the local Python process.
+
+In our project this is conceptually tied to:
+
+```text
+sandbox/extension_bridge/bot_bridge.py
+```
+
+The bridge exists because the page cannot directly call Python by itself in a clean way.
+
+The bridge handles communication such as:
+
+* browser frame → Python bot
+* Python action → browser page
+* connection status
+* heartbeat / liveness
+* debug telemetry
+* failure detection
+
+---
+
+### 2.1.4 Python bot
+
+The Python side consumes the browser frame and produces a command.
+
+The important Python layers are roughly:
+
+```text
+sandbox/bot/perception.py
+sandbox/bot/strategy.py
+sandbox/bot/steering.py
+sandbox/bot/controller.py
+```
+
+The Python bot should only depend on the cleaned bridge schema, not random raw page variables.
+
+> Repo validation: These four Python files exist. The live browser bridge currently sends raw frame keys named `my_snake`, `snakes`, `foods`, `map_radius`, `control`, and optional `session_event`, then `sandbox/extension_bridge/bot_bridge.py` normalizes them into sandbox objects before calling `BotController.update()`.
+
+---
+
+## 2.2 Main Categories of Browser-Exposed Data
+
+The browser exposes several major categories that matter to the bot.
+
+### 2.2.1 Player snake data
+
+This is the most important data. It describes our own snake.
+
+Likely exposed or derivable fields include:
+
+| Category                | Meaning                                  | Bot Use                                           |
+| ----------------------- | ---------------------------------------- | ------------------------------------------------- |
+| player id / snake id    | Current controlled snake identity        | Detect death, respawn, session change             |
+| alive/dead state        | Whether the player is still active       | Stop/recover/reset logic                          |
+| head position           | Player head x/y in world coordinates     | Core navigation                                   |
+| body segments           | Player body points                       | Self-collision awareness, future path constraints |
+| current angle           | Direction snake is currently facing      | Turn planning                                     |
+| intended / target angle | Direction game is trying to steer toward | Steering verification                             |
+| speed                   | Current movement speed                   | Collision projection                              |
+| boost state             | Whether boost is active                  | Boost policy                                      |
+| length / mass / score   | Snake growth state                       | Validation metrics                                |
+| radius / scale / size   | Collision envelope approximation         | Safety buffer calculations                        |
+
+The bot mostly needs:
+
+```text
+self.x
+self.y
+self.angle
+self.speed
+self.body
+self.length/mass
+self.alive
+self.snake_id
+```
+
+The most critical of these are position, angle, speed, body geometry, and snake identity.
+
+---
+
+### 2.2.2 Enemy snake data
+
+Enemy snake data is the core of threat avoidance.
+
+Likely exposed or derivable fields include:
+
+| Category              | Meaning                                     | Bot Use                    |
+| --------------------- | ------------------------------------------- | -------------------------- |
+| enemy id              | Unique snake identity                       | Tracking, debugging        |
+| enemy head position   | Enemy head x/y                              | Head-on collision risk     |
+| enemy body points     | Enemy body geometry                         | Wall/body collision risk   |
+| enemy angle           | Enemy facing direction                      | Intercept prediction       |
+| enemy speed           | Movement speed                              | Closing threat detection   |
+| enemy length / size   | Approximate danger footprint                | Far-threat filtering       |
+| alive/visible state   | Whether snake is active and nearby          | Ignore stale entities      |
+| distance to player    | Derived from positions                      | Threat ranking             |
+| closing speed         | Derived from velocity and relative position | Determines active pressure |
+| forward cone relation | Whether threat lies ahead                   | Immediate avoidance        |
+
+The bot uses enemy data for:
+
+* immediate collision avoidance
+* projected collision detection
+* head-on intercept avoidance
+* corridor/threat wall detection
+* medium enclosure detection
+* far large-snake awareness
+* anti-coil behavior
+* terminal clearance logic
+
+The current project specifically added layered threat perception:
+
+```text
+immediate threat awareness
+medium enclosure/gap awareness
+far large-snake/body awareness
+```
+
+This means not all enemy data is treated equally. The bot samples or filters differently depending on distance and threat type.
+
+---
+
+### 2.2.3 Enemy body segment data
+
+Enemy body segments are often more dangerous than heads during dense-field play.
+
+Important body-related data:
+
+| Data                       | Meaning                                    | Bot Use                       |
+| -------------------------- | ------------------------------------------ | ----------------------------- |
+| body point x/y             | Segment position                           | Collision envelope            |
+| distance from player       | How close the body is                      | Immediate danger trigger      |
+| segment density            | How many body points are nearby            | Squeeze/trap detection        |
+| body direction / curve     | Approximate wall shape                     | Escape lane scoring           |
+| nearest body clearance     | Distance to nearest body wall              | Immediate body clearance mode |
+| projected future clearance | Whether current heading will hit body soon | SafetyGate decision           |
+
+This category became especially important in the recent `v0.28.0` candidate work.
+
+The major lesson from recent runs was:
+
+> The bot was sometimes treating the situation as a broad enclosure problem when the real immediate hazard was a nearby passive body segment.
+
+That is why `Immediate body clearance` was added and prioritized above broader medium/far threat logic.
+
+---
+
+### 2.2.4 Food data
+
+Food data is used for growth, but it must be lower priority than survival.
+
+Likely exposed or derivable fields:
+
+| Data               | Meaning                                    | Bot Use            |
+| ------------------ | ------------------------------------------ | ------------------ |
+| food x/y           | Pellet position                            | Food targeting     |
+| food size/value    | Pellet reward estimate                     | Food scoring       |
+| food color/type    | Mostly cosmetic unless special food exists | Debug/optional     |
+| distance to food   | Derived                                    | Scoring            |
+| angle to food      | Derived                                    | Steering target    |
+| safety around food | Derived from threats nearby                | Avoid greed deaths |
+
+The current architecture intentionally separates:
+
+```text
+food vision radius
+threat vision radius
+```
+
+This was added because the bot needs to see large enclosing snakes farther away without becoming greedy for far-away food.
+
+Current known live bridge config direction:
+
+```text
+AI_VISION_RADIUS = 3000.0
+AI_THREAT_VISION_RADIUS = 6500.0
+```
+
+> Repo note: This is only true during live bridge execution. `sandbox/config.py` declares `AI_VISION_RADIUS = 400.0` and does not declare `AI_THREAT_VISION_RADIUS`. `sandbox/extension_bridge/bot_bridge.py` dynamically sets `Config.AI_VISION_RADIUS = 3000.0` and `Config.AI_THREAT_VISION_RADIUS = 6500.0` for live browser frames. These are live bridge overrides, not base config values.
+
+The purpose is:
+
+* keep food targeting local
+* expand threat awareness farther outward
+* avoid steering toward food that is not relevant yet
+* detect large snake bodies early enough to avoid enclosure
+
+---
+
+### 2.2.5 Camera and world transform data
+
+The game uses world coordinates internally, but the player sees a rendered canvas.
+
+The browser may expose or allow derivation of:
+
+| Data                   | Meaning                        | Bot Use                     |
+| ---------------------- | ------------------------------ | --------------------------- |
+| canvas width/height    | Render area                    | Input coordinate conversion |
+| camera center          | Current viewport center        | Screen/world conversion     |
+| scale/zoom             | World-to-screen ratio          | Mouse steering conversion   |
+| map size/radius        | World boundary information     | Boundary avoidance          |
+| player screen position | Where player appears on canvas | Command targeting           |
+| device pixel ratio     | Browser rendering scale        | Correct input coordinates   |
+
+This matters because the bot chooses a desired heading in world-space, but the browser usually applies steering through screen-space input behavior.
+
+So the bridge needs to convert:
+
+```text
+desired world heading → browser input target
+```
+
+or directly set the page’s target direction if the page exposes a usable control variable.
+
+---
+
+### 2.2.6 Game/session state
+
+Session state is needed for validation and crash/death detection.
+
+Relevant browser-exposed or derivable information:
+
+| Data              | Meaning                         | Bot Use                   |
+| ----------------- | ------------------------------- | ------------------------- |
+| current snake id  | Identity of current life        | Detect death/respawn      |
+| previous snake id | Last known identity             | Compare for session break |
+| alive flag        | Whether controlled snake exists | Stop or reset             |
+| frame count       | Number of frames processed      | Validation metrics        |
+| timestamp         | Time of frame                   | Telemetry                 |
+| FPS / tick timing | Game update stability           | Debug latency             |
+| connection status | Whether bridge/game is alive    | Fail-safe behavior        |
+| score/mass        | Run progress                    | Live validation result    |
+| leaderboard/rank  | Optional performance data       | Debug/metrics only        |
+
+Snake ID change is especially important.
+
+In our telemetry, a snake ID change has been used as a strong signal that the prior snake died or the session reset.
+
+---
+
+## 2.3 Browser-Exposed Control Surface
+
+The bot does not only read from the browser. It also sends commands back.
+
+### 2.3.1 Steering command
+
+The main control command is direction.
+
+The Python bot outputs something equivalent to:
+
+```text
+desired_heading
+```
+
+The browser side applies it as either:
+
+* mouse target position
+* page-level direction variable
+* synthetic input movement
+* direct steering update, depending on bridge implementation
+
+The browser does not decide where to go. It only applies the command.
+
+---
+
+### 2.3.2 Boost command
+
+The second major control command is boost.
+
+The Python bot may output:
+
+```text
+use_boost = true/false
+boost_reason = optional string
+```
+
+Boost should be controlled carefully because it can:
+
+* help escape a collision
+* worsen overshoot
+* increase turn-radius problems
+* waste mass
+* cause death if used into a bad lane
+
+Recent architecture keeps boost policy separate from older safety-gate steering layers.
+
+---
+
+### 2.3.3 Reset / reconnect / heartbeat commands
+
+The browser bridge may also expose operational controls such as:
+
+| Command               | Purpose                             |
+| --------------------- | ----------------------------------- |
+| heartbeat             | Confirm browser connection is alive |
+| reconnect             | Restore bridge after reload         |
+| reload extension/page | Manual recovery                     |
+| pause bot             | Stop sending active commands        |
+| resume bot            | Continue command loop               |
+| debug dump            | Capture raw frame data              |
+
+These are not gameplay strategy controls, but they matter for reliability.
+
+---
+
+## 2.4 Data the Bot Should Treat as Stable
+
+The bot should depend on a cleaned schema, not raw Slither.io internals.
+
+Stable bot-facing data should include:
+
+```text
+frame_id
+timestamp
+player
+visible_food
+visible_snakes
+visible_threats
+canvas/view info
+session/alive info
+```
+
+A good stable frame shape would look conceptually like:
+
+```json
+{
+  "frame_id": 12345,
+  "timestamp": 1234567890.0,
+  "player": {
+    "id": "player-snake-id",
+    "alive": true,
+    "x": 1000.0,
+    "y": 2000.0,
+    "angle": 1.57,
+    "speed": 5.75,
+    "mass": 120.0,
+    "body": []
+  },
+  "snakes": [],
+  "food": [],
+  "view": {
+    "canvas_width": 1920,
+    "canvas_height": 1080,
+    "scale": 1.0
+  }
+}
+```
+
+The exact field names may differ in our current implementation, but this is the conceptual contract.
+
+> Repo validation: The exact field names do differ. The actual browser-to-Python payload emitted by `sandbox/extension_runtime/inject.js` uses `my_snake`, `snakes`, `foods`, `map_radius`, and `control`, not `frame_id`, `player`, `visible_food`, `visible_snakes`, or `view`. Player data includes `id`, `x`, `y`, `angle`, `wang`, `speed`, `control_x`, `control_y`, `control_heading`, `inferred_boosting`, `mass`, and `trail`. Enemy snake data includes `id`, `x`, `y`, `angle`, `wang`, `speed`, `mass`, `dead`, and `trail`. Food data includes `x`, `y`, `value`, and optional `is_prey`.
+
+---
+
+## 2.5 Data the Bot Should Not Trust Blindly
+
+Some browser-exposed information can be unstable or misleading.
+
+### 2.5.1 Raw game variable names
+
+Slither.io may use minified or unstable variable names.
+
+These can change when the site updates.
+
+The bridge should isolate Python from those names.
+
+Bad dependency:
+
+```text
+Python strategy depends on raw page variable name
+```
+
+Better dependency:
+
+```text
+Injected JS maps raw page variable → stable JSON field
+```
+
+---
+
+### 2.5.2 Render-only state
+
+Anything based only on visual rendering can be lossy.
+
+Examples:
+
+* canvas pixels
+* visual color
+* animation artifacts
+* screen-only positions
+* temporary draw effects
+
+The bot should prefer world-space game objects where possible.
+
+---
+
+### 2.5.3 Stale objects
+
+Browser arrays may contain objects that are:
+
+* offscreen
+* dead
+* not fully initialized
+* temporarily missing fields
+* visually present but logically stale
+
+The bridge should filter or tag questionable objects.
+
+---
+
+### 2.5.4 Far-away noise
+
+Far threat visibility is useful, but raw far-body data can flood the strategy layer.
+
+That is why the current project moved toward:
+
+```text
+near = high fidelity
+medium = enclosure/gap logic
+far = sampled large-snake awareness
+```
+
+The bot should not treat every far body point like an immediate collision threat.
+
+---
+
+## 2.6 Current Bot-Relevant Browser Exposure by System
+
+### 2.6.1 Perception
+
+Browser data needed by perception:
+
+* player position
+* player angle
+* player speed
+* player body
+* food positions
+* food values/sizes
+* enemy heads
+* enemy body segments
+* enemy speeds/headings if available
+* camera/world transform
+* frame timing
+* alive/session state
+
+Perception turns raw browser data into:
+
+* nearest food
+* best food target
+* highest threat
+* active threat count
+* closing threat count
+* immediate threat count
+* medium enclosure data
+* far enclosure data
+* nearest body clearance
+* projected collision candidates
+
+---
+
+### 2.6.2 Strategy
+
+Strategy does not need raw browser internals.
+
+It needs processed perception.
+
+Browser-derived data used by strategy includes:
+
+* whether a threat is immediately dangerous
+* whether current heading is unsafe
+* whether a lane is opening/closing
+* whether the bot is trapped or being squeezed
+* whether a recent escape basin should be avoided
+* whether food is safe enough to pursue
+* whether terminal clearance should activate
+* whether immediate body clearance should override broader logic
+
+Current known strategy modes include or imply:
+
+```text
+seek_food
+avoid_threat
+recover_after_pressure
+medium enclosure avoidance
+far enclosure awareness
+immediate body clearance
+terminal clearance break
+stuck escape / replanning
+anti-coil / squeeze counter behavior
+```
+
+> Repo note: Current concrete `StrategyMode` enum values are `wander`, `seek_food`, `avoid_boundary`, `avoid_threat`, `recover_after_pressure`, `pressure_attack`, `contested_scavenge`, and `shadow_target`. The listed items above are partly implemented as `defensive_reason` values or strategy behaviors rather than enum modes.
+
+---
+
+### 2.6.3 SafetyGate
+
+SafetyGate uses browser-derived geometry to decide whether the strategy’s chosen heading is safe.
+
+It checks things like:
+
+* projected collision
+* tactical lookahead collision
+* enemy head intercept
+* body collision envelope
+* whether fallback heading is materially safer
+* whether the requested heading should be preserved
+
+A key recent correction:
+
+> If the sampled fallback is not materially safer than the requested heading, SafetyGate should not blindly snap to an arbitrary fallback.
+
+This matters because a bad fallback can kill the snake even when the strategy chose a better escape heading.
+
+> Implementation note: The current `SafetyGate.filter_action()` evaluates the requested heading, then calls `_select_safe_heading()` when unsafe. The compact telemetry helper has a `safetygate_fallback_quality` shape with `materially_safer`, but the current controller decision does not populate `requested_heading_quality`, `final_heading_quality`, or `safetygate_fallback_quality`. Those fields are planned/desired telemetry unless the controller and SafetyGate start emitting them.
+
+---
+
+### 2.6.4 Controller
+
+Controller turns the final bot decision into browser action.
+
+Browser-facing command fields likely include:
+
+```text
+heading
+boost
+reason/debug label
+```
+
+Controller also records telemetry such as:
+
+```text
+strategy_mode
+strategy_reason
+gate_reason
+requested_heading
+final_heading
+use_boost
+active_threat_count
+closing_threat_count
+visible_snake_count
+visible_food_count
+```
+
+> Repo validation: The live command returned to the browser is currently `target_x`, `target_y`, `boost`, and `decision`. The injected script applies this by setting `window.xm`, `window.ym`, and `window.setAcceleration()`. `BotController.last_decision` currently records strategy mode/reason, requested/final heading and boost, safety gate result, active/closing/persistent/recent/reacquired threat counts, and visible food/snake counts. It does not currently include every telemetry field listed later in this document.
+
+---
+
+## 2.7 Telemetry Exposed Through the Browser Bridge
+
+The browser bridge feeds live telemetry into Python logging.
+
+Important telemetry categories:
+
+### 2.7.1 Frame identity
+
+```text
+frame number
+timestamp
+session id
+snake id
+alive/dead state
+```
+
+### 2.7.2 Player state
+
+```text
+position
+angle
+speed
+mass/score
+boost state
+```
+
+### 2.7.3 World visibility
+
+```text
+visible snakes
+visible food
+visible body segments
+active threats
+closing threats
+immediate threats
+medium threats
+far threats
+```
+
+### 2.7.4 Bot decision
+
+```text
+strategy mode
+strategy reason
+requested heading
+safety gate result
+final heading
+boost decision
+boost reason
+```
+
+### 2.7.5 Failure analysis
+
+```text
+projected_collision count
+enemy_head_intercept count
+tactical_lookahead_collision count
+terminal clearance frames
+snake id change
+mass at death
+frame of death
+```
+
+This is why the browser bridge is so important. Without this telemetry, we would only know that the snake died, not why.
+
+> Implementation note: Compact session recording includes many of these fields, but several are currently placeholders unless `decision` starts emitting them. Examples: `immediate_threat_count`, `medium_threat_count`, `far_threat_count`, `nearest_body_clearance`, `projected_collision_chain_length`, `gap_width_best`, `trap_basin_id`, `requested_heading_quality`, `final_heading_quality`, and `safetygate_fallback_quality` are read by `bot_bridge.py` but not populated by `BotController.last_decision` today.
+
+---
+
+## 2.8 Why the Browser Exposure Matters More Than OCR
+
+A screenshot can show the game visually, but it does not reliably expose:
+
+* exact world coordinates
+* true enemy body geometry
+* internal speed
+* exact angle
+* stable snake identity
+* offscreen/far snake bodies
+* food value
+* collision prediction
+* frame-by-frame strategy cause
+
+OCR/computer vision would force the bot to guess.
+
+The browser bridge lets the bot reason from structured state.
+
+That is why the debug extension is central to the project.
+
+---
+
+# 3. Planned Schema Cleanup and Recommended Improvements
+
+The Markdown file should remain a readable explanation of the bridge and how the bot uses it. The strict contract should eventually live in a generated schema file.
+
+This file should continue to cover:
+
+```text
+docs/browser_exposed_state.md
+```
+
+Recommended Markdown sections:
+
+```text
+1. Raw page variables read by inject.js
+2. Clean JSON fields emitted by inject.js
+3. Fields consumed by bot_bridge.py
+4. Fields consumed by Perception
+5. Fields consumed by Strategy
+6. Fields consumed by SafetyGate
+7. Fields emitted into telemetry logs
+8. Fields sent back to browser as commands
+9. Deprecated fields
+10. Fields planned but not currently used
+```
+
+Recommended generated schema source of truth:
+
+```text
+docs/browser_bridge_schema.generated.json
+```
+
+Recommended debug command:
+
+```text
+python -m sandbox.tools.dump_browser_schema
+```
+
+The tool should capture one live frame, then output:
+
+* every top-level field
+* every nested player field
+* every nested snake field
+* every nested food field
+* every command field
+* nullability
+* observed types
+* sample values
+* whether Python currently uses the field
+
+> Implementation note: `docs/browser_bridge_schema.generated.json` and `sandbox.tools.dump_browser_schema` are recommended future files/tools and do not currently exist.
+
+---
+
+## 3.1 Suggested Stable Browser-to-Python Contract
+
+A clean long-term contract should look like this:
+
+```text
+Browser page
+  ↓
+Injected JS extracts raw page state
+  ↓
+Injected JS normalizes into stable frame schema
+  ↓
+Extension bridge sends frame to Python
+  ↓
+Python Perception builds tactical model
+  ↓
+Strategy selects desired action
+  ↓
+SafetyGate validates action
+  ↓
+Controller sends final command
+  ↓
+Browser applies steering/boost
+```
+
+The browser-facing schema should remain boring and stable.
+
+The Python bot should never need to know whether Slither.io internally named something `snake.xx`, `snake.yy`, `foods`, `os`, `gsc`, or anything else.
+
+The bridge should hide that.
+
+---
+
+# 4. Short Version
+
+The browser exposes everything the bot needs to survive and navigate:
+
+* our snake
+* enemy snakes
+* enemy body geometry
+* food
+* camera/world transform
+* canvas/input state
+* game/session state
+* frame timing
+* score/mass
+* death/session transitions
+* command hooks for steering and boost
+
+The bot should not directly depend on raw Slither.io internals.
+
+It should depend on a cleaned browser bridge schema.
+
+The extension is the translator between the messy page world and the testable Python bot.
