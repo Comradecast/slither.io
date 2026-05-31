@@ -184,19 +184,63 @@ recent_missing_threat_count
 reacquired_threat_count
 ```
 
-`bot_bridge.py` can record additional compact telemetry keys, but some are currently placeholders unless future controller/strategy/safety outputs populate them. Examples include:
+`bot_bridge.py` can record additional compact telemetry keys, but several are currently placeholders unless future controller, strategy, perception, or SafetyGate outputs populate them. Examples include:
 
 ```text
 immediate_threat_count
 medium_threat_count
 far_threat_count
 nearest_body_clearance
+nearest_head_clearance
+requested_heading_risk
+final_heading_risk
+fallback_materially_safer
 projected_collision_chain_length
+tactical_collision_chain_length
 gap_width_best
 trap_basin_id
 requested_heading_quality
 final_heading_quality
 safetygate_fallback_quality
+```
+
+### Repo note: telemetry completeness is the current blocker
+
+The live official game is now the only valid performance reference. Sandbox validation can still test narrow logic invariants, but it should not be treated as proof that the bot will survive or improve in the official game.
+
+Because of that, live recording quality is the current blocker. The bot cannot be reliably improved from official-game deaths unless each recorded frame explains what the bot saw, what it requested, what SafetyGate changed, and whether the fallback was actually safer.
+
+The highest-priority missing telemetry fields are:
+
+| Field | Priority | Purpose |
+| --- | --- | --- |
+| `nearest_body_clearance` | Critical | Shows whether death pressure came from nearby passive body geometry. |
+| `nearest_head_clearance` | Critical | Separates body-wall danger from head-on/intercept danger. |
+| `requested_heading_risk` | Critical | Measures how unsafe the strategy-requested heading was before SafetyGate. |
+| `final_heading_risk` | Critical | Measures whether the final applied heading was actually safer. |
+| `fallback_materially_safer` | Critical | Prevents silent bad SafetyGate fallbacks from hiding inside generic override telemetry. |
+| `projected_collision_chain_length` | Critical | Shows whether projected-collision overrides are accumulating into a stuck/death chain. |
+| `tactical_collision_chain_length` | High | Tracks repeated tactical lookahead failures separately from projected-collision failures. |
+| `immediate_threat_count` | High | Captures close-range pressure that may require local clearance behavior. |
+| `medium_threat_count` | High | Captures enclosure/gap pressure without confusing it with immediate collision risk. |
+| `far_threat_count` | High | Captures large-body enclosure pressure before it becomes local panic. |
+| `gap_width_best` | Medium | Helps explain whether the bot had a usable escape lane. |
+| `trap_basin_id` | Medium | Helps detect repeated re-entry into the same local failure basin. |
+
+Until these fields are populated on every live recorded frame, death analysis remains partially speculative.
+
+The next performance milestone should therefore prioritize telemetry population before additional strategy changes.
+
+Suggested milestone framing:
+
+```text
+v0.29.0-live-telemetry-ground-truth
+```
+
+Goal:
+
+```text
+Make official-game session recordings detailed enough that every death can be diagnosed from telemetry without relying on sandbox scenario fidelity.
 ```
 
 ## 1.5 Actual Strategy Modes
@@ -906,7 +950,116 @@ That is why the debug extension is central to the project.
 
 The Markdown file should remain a readable explanation of the bridge and how the bot uses it. The strict contract should eventually live in a generated schema file.
 
-This file should continue to cover:
+However, generated schema work is not the immediate performance blocker. The immediate blocker is that several live recording fields are already anticipated by `bot_bridge.py`, but are not yet populated by `BotController.last_decision`, perception, strategy, or SafetyGate.
+
+## 3.1 Current development rule
+
+The official Slither.io game is the only valid performance reference.
+
+The sandbox may still be used for narrow logic tests, such as:
+
+* a heading-risk scorer ranks one heading safer than another
+* SafetyGate does not select a fallback that is mathematically worse than the requested heading
+* strategy state transitions occur after a defined number of repeated collision-chain frames
+* perception derives the expected nearest-body clearance from a fixed geometry fixture
+
+The sandbox should not be used to claim live performance improvement.
+
+Invalid conclusion:
+
+```text
+The scenario passed in sandbox, so the bot should survive better live.
+```
+
+Valid conclusion:
+
+```text
+This isolated logic invariant passed, so the implementation behaves as expected for that fixed geometry.
+```
+
+## 3.2 Priority order
+
+Current recommended priority order:
+
+```text
+1. Populate live telemetry gaps.
+2. Canonicalize live bridge config.
+3. Iterate on strategy and SafetyGate behavior using official-game recordings.
+4. Add generated schema tooling after the live telemetry fields are stable.
+```
+
+## 3.3 Live telemetry completion
+
+The next implementation pass should populate the missing decision and risk fields that are already useful to compact recording.
+
+Recommended minimum live-frame telemetry:
+
+```text
+snake_id
+mass
+strategy_mode
+defensive_reason
+requested_heading
+final_heading
+requested_boost
+final_boost
+safety_gate_overridden
+safety_gate_reason
+nearest_body_clearance
+nearest_head_clearance
+requested_heading_risk
+final_heading_risk
+fallback_materially_safer
+projected_collision_chain_length
+tactical_collision_chain_length
+active_threat_count
+closing_threat_count
+immediate_threat_count
+medium_threat_count
+far_threat_count
+visible_snake_count
+visible_food_count
+gap_width_best
+trap_basin_id
+```
+
+These fields should be populated as close as possible to the code that actually knows the answer:
+
+| Field family | Likely owner |
+| --- | --- |
+| nearest clearances | Perception or SafetyGate threat evaluation |
+| requested/final heading risk | SafetyGate |
+| fallback material improvement | SafetyGate fallback selection |
+| projected/tactical collision chains | Controller or SafetyGate state |
+| immediate/medium/far threat counts | Perception |
+| gap/trap basin data | Strategy or defensive scoring layer |
+| final command fields | Controller |
+
+## 3.4 Canonical live bridge config
+
+The live bridge currently overrides several config values during browser execution. That is acceptable for experimentation, but it should be made explicit because live-game tuning is now canonical.
+
+Recommended cleanup:
+
+* declare `AI_THREAT_VISION_RADIUS` in `sandbox/config.py`, or move live-only values into a dedicated live bridge config object
+* document that official-game tuning uses the live bridge values
+* avoid treating sandbox defaults as official performance settings
+* keep food vision and threat vision separate
+
+Current live values to preserve as the official-game baseline unless changed intentionally:
+
+```text
+Config.WORLD_RADIUS = map_radius
+Config.AI_VISION_RADIUS = 3000.0
+Config.AI_THREAT_VISION_RADIUS = 6500.0
+Config.BASE_RADIUS = 40.0
+```
+
+## 3.5 Generated schema work
+
+A generated schema file is still useful, but it should follow the live telemetry completion work.
+
+This Markdown file should continue to cover:
 
 ```text
 docs/browser_exposed_state.md
@@ -941,21 +1094,25 @@ python -m sandbox.tools.dump_browser_schema
 
 The tool should capture one live frame, then output:
 
-* every top-level field
+* every top-level browser frame field
 * every nested player field
-* every nested snake field
+* every nested enemy snake field
 * every nested food field
-* every command field
+* every command field returned to the browser
 * nullability
 * observed types
 * sample values
 * whether Python currently uses the field
+* whether compact recording currently emits the field
+* whether the field is current, deprecated, or planned
 
 > Implementation note: `docs/browser_bridge_schema.generated.json` and `sandbox.tools.dump_browser_schema` are recommended future files/tools and do not currently exist.
+>
+> They should not block `v0.29.0-live-telemetry-ground-truth`.
 
 ---
 
-## 3.1 Suggested Stable Browser-to-Python Contract
+## 3.6 Suggested Stable Browser-to-Python Contract
 
 A clean long-term contract should look like this:
 
