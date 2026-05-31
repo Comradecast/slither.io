@@ -1,96 +1,810 @@
-(function () {
-  const RUNTIME_KEY = "__ZEUS_SLITHER_RUNTIME__";
+(function() {
+    console.log("Injecting Zeus Awareness HUD...");
+    const ZEUS_RUNTIME_KEY = '__ZEUS_SLITHER_RUNTIME__';
+    const BEHAVIOR_MODE_STORAGE_KEY = 'zeus_behavior_mode';
 
-  if (window[RUNTIME_KEY] && typeof window[RUNTIME_KEY].dispose === "function") {
-    window[RUNTIME_KEY].dispose();
-  }
-
-  const runtime = {
-    ws: null,
-    sendInterval: null,
-    behaviorMode: localStorage.getItem("zeus_behavior_mode") || "normal",
-    recording: false,
-    disposed: false,
-    listeners: [],
-  };
-
-  function sendControlState(reason) {
-    if (!runtime.ws || runtime.ws.readyState !== WebSocket.OPEN) {
-      return;
+    if (window[ZEUS_RUNTIME_KEY] && typeof window[ZEUS_RUNTIME_KEY].dispose === 'function') {
+        window[ZEUS_RUNTIME_KEY].dispose();
     }
-    runtime.ws.send(JSON.stringify({
-      type: "control_state",
-      reason,
-      behavior_mode: runtime.behaviorMode,
-      recording: runtime.recording,
-    }));
-  }
 
-  function setBehaviorMode(mode) {
-    runtime.behaviorMode = mode;
-    localStorage.setItem("zeus_behavior_mode", mode);
-    sendControlState("behavior_mode");
-  }
+    const runtime = {
+        disposed: false,
+        intervals: [],
+        timeouts: [],
+        listeners: [],
+        botWs: null,
+        dispose() {
+            this.disposed = true;
+            this.listeners.forEach(({target, type, handler, options}) => {
+                target.removeEventListener(type, handler, options);
+            });
+            this.listeners = [];
+            this.intervals.forEach((id) => clearInterval(id));
+            this.intervals = [];
+            this.timeouts.forEach((id) => clearTimeout(id));
+            this.timeouts = [];
+            if (this.botWs && this.botWs.readyState !== WebSocket.CLOSED) {
+                this.botWs.close();
+            }
+            this.botWs = null;
+        },
+    };
+    window[ZEUS_RUNTIME_KEY] = runtime;
 
-  function setRecording(recording) {
-    if (runtime.recording === recording) {
-      return;
+    function addRuntimeListener(target, type, handler, options) {
+        target.addEventListener(type, handler, options);
+        runtime.listeners.push({target, type, handler, options});
     }
-    runtime.recording = recording;
-    sendControlState("recording_toggle");
-  }
 
-  function onKeyDown(event) {
-    if (event.repeat) {
-      return;
+    function trackInterval(id) {
+        runtime.intervals.push(id);
+        return id;
     }
-    if (event.code === "F2") {
-      event.preventDefault();
-      event.stopPropagation();
-      setBehaviorMode(runtime.behaviorMode === "shadow" ? "normal" : "shadow");
-      return;
-    }
-    if (event.code === "F3") {
-      event.preventDefault();
-      event.stopPropagation();
-      setRecording(!runtime.recording);
-    }
-  }
 
-  function connect() {
-    if (runtime.ws) {
-      runtime.ws.close();
+    function trackTimeout(id) {
+        runtime.timeouts.push(id);
+        return id;
     }
-    runtime.ws = new WebSocket("ws://localhost:8765");
-    runtime.ws.addEventListener("open", () => sendControlState("connect"));
-    runtime.ws.addEventListener("message", (event) => {
-      window.__ZEUS_LAST_DECISION__ = event.data;
-    });
-  }
 
-  function addListener(target, type, handler, options) {
-    target.addEventListener(type, handler, options);
-    runtime.listeners.push({ target, type, handler, options });
-  }
+    function loadBehaviorMode() {
+        try {
+            const storedMode = localStorage.getItem(BEHAVIOR_MODE_STORAGE_KEY);
+            return storedMode === 'shadow' || storedMode === 'normal' ? storedMode : 'normal';
+        } catch (e) {
+            return 'normal';
+        }
+    }
 
-  runtime.dispose = function dispose() {
-    runtime.disposed = true;
-    if (runtime.sendInterval) {
-      clearInterval(runtime.sendInterval);
-      runtime.sendInterval = null;
-    }
-    for (const listener of runtime.listeners) {
-      listener.target.removeEventListener(listener.type, listener.handler, listener.options);
-    }
-    runtime.listeners = [];
-    if (runtime.ws) {
-      runtime.ws.close();
-      runtime.ws = null;
-    }
-  };
+    // ==========================================
+    // 1. Unlocked Zoom (oef Hook)
+    // ==========================================
+    let customZoom = 1.0;
+    let isManualZoom = false;
 
-  addListener(window, "keydown", onKeyDown, true);
-  connect();
-  runtime.sendInterval = setInterval(() => sendControlState("heartbeat"), 1000);
-  window[RUNTIME_KEY] = runtime;
-}());
+    // Slither.io calculates zoom (gsc) and interpolates it every frame in the `oef` function.
+    // By wrapping `window.oef`, we can force `gsc` to our custom zoomed value exactly once per engine frame.
+    // This totally eliminates rubberbanding, slipping, or mathematical caps!
+    let original_oef = null;
+    let hookInterval = trackInterval(setInterval(() => {
+        if (runtime.disposed) return;
+        if (window.oef && !original_oef) {
+            original_oef = window.oef;
+            window.oef = function() {
+                // Force our zoom level right before the engine calculates physics and drawing
+                // The user requested absolute manual zoom, so we completely ignore the engine's
+                // dynamic scaling based on mass (sct), and exclusively use customZoom.
+                if (window.slither && isManualZoom) {
+                    window.gsc = customZoom;
+                }
+                // The engine resets gsc to 1.15 at the very end of the frame to draw its minimap.
+                // We MUST save the true rendering gsc so our HUD aligns with the world!
+                window.true_gsc = window.gsc;
+
+                original_oef.apply(this, arguments);
+            };
+            clearInterval(hookInterval);
+        }
+    }, 100));
+
+    function onWheel(e) {
+        if (!isManualZoom) {
+            isManualZoom = true;
+            customZoom = window.gsc || 0.9;
+        }
+
+        // Zoom in = positive delta, Zoom out = negative delta
+        customZoom *= (e.deltaY > 0 ? 0.9 : 1.1);
+
+        // Clamp the zoom levels
+        if (customZoom < 0.1) customZoom = 0.1;
+        if (customZoom > 5.0) customZoom = 5.0;
+
+        e.preventDefault();
+    }
+    addRuntimeListener(window, 'wheel', onWheel, {passive: false});
+
+    // ==========================================
+    // 2. UI Creation
+    // ==========================================
+    let zeusPanel;
+    let decisionHud;
+    let isHudActive = true;
+    let isBotEnabled = true;
+    let isRecordingEnabled = false;
+    let currentBehaviorMode = loadBehaviorMode();
+    let latestBotDecision = null;
+    let lastRecordingPath = null;
+    let lastKnownSnake = null;
+
+    function attachDraggable(element, handle) {
+        if (!element) return;
+        const dragHandle = handle || element;
+        let dragging = false;
+        let offsetX = 0;
+        let offsetY = 0;
+
+        function onPointerMove(e) {
+            if (!dragging) return;
+            const maxLeft = Math.max(0, window.innerWidth - element.offsetWidth);
+            const maxTop = Math.max(0, window.innerHeight - element.offsetHeight);
+            const nextLeft = Math.min(Math.max(0, e.clientX - offsetX), maxLeft);
+            const nextTop = Math.min(Math.max(0, e.clientY - offsetY), maxTop);
+            element.style.left = `${nextLeft}px`;
+            element.style.top = `${nextTop}px`;
+            element.style.right = 'auto';
+            element.style.bottom = 'auto';
+        }
+
+        function stopDragging() {
+            dragging = false;
+            document.removeEventListener('pointermove', onPointerMove);
+            document.removeEventListener('pointerup', stopDragging);
+            document.removeEventListener('pointercancel', stopDragging);
+        }
+
+        dragHandle.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0) return;
+            dragging = true;
+            const rect = element.getBoundingClientRect();
+            offsetX = e.clientX - rect.left;
+            offsetY = e.clientY - rect.top;
+            document.addEventListener('pointermove', onPointerMove);
+            document.addEventListener('pointerup', stopDragging);
+            document.addEventListener('pointercancel', stopDragging);
+            e.preventDefault();
+        });
+    }
+
+    function decisionHudState(decision) {
+        if (!decision || typeof decision !== 'object') {
+            return {label: 'SAFE', color: '#44ff44'};
+        }
+
+        const strategyMode = typeof decision.strategy_mode === 'string' ? decision.strategy_mode : '';
+        const defensiveReason = typeof decision.defensive_reason === 'string' ? decision.defensive_reason : '';
+        const gateReason = typeof decision.safety_gate_reason === 'string' ? decision.safety_gate_reason : 'none';
+        const overridden = decision.safety_gate_overridden === true || decision.was_overridden === true;
+        const activeThreatCount = Number.isFinite(decision.active_threat_count) ? decision.active_threat_count : 0;
+        const closingThreatCount = Number.isFinite(decision.closing_threat_count) ? decision.closing_threat_count : 0;
+
+        if (overridden || gateReason === 'projected_collision' || gateReason === 'enemy_head_intercept' || gateReason === 'boundary_too_close' || gateReason === 'tactical_lookahead_collision') {
+            return {label: 'OVERRIDE', color: '#ff4d4d'};
+        }
+
+        if (
+            strategyMode === 'avoid_threat' ||
+            strategyMode === 'recover_after_pressure' ||
+            defensiveReason === 'Recover after pressure' ||
+            activeThreatCount > 0 ||
+            closingThreatCount > 0 ||
+            gateReason !== 'none'
+        ) {
+            return {label: 'CAUTION', color: '#ffd84d'};
+        }
+
+        return {label: 'SAFE', color: '#44ff44'};
+    }
+
+    function createZeusPanel() {
+        zeusPanel = document.createElement('div');
+        zeusPanel.style.position = 'fixed';
+        zeusPanel.style.top = '10px';
+        zeusPanel.style.left = '10px';
+        zeusPanel.style.backgroundColor = 'rgba(0, 0, 0, 0.8)';
+        zeusPanel.style.border = '2px solid #00ffcc';
+        zeusPanel.style.padding = '15px';
+        zeusPanel.style.color = '#00ffcc';
+        zeusPanel.style.fontFamily = 'monospace';
+        zeusPanel.style.zIndex = '999999';
+        zeusPanel.style.borderRadius = '8px';
+        zeusPanel.style.minWidth = '240px';
+        zeusPanel.style.userSelect = 'none';
+
+        zeusPanel.innerHTML = `
+            <h3 id="zeus-panel-title" style="margin: 0 0 10px 0; border-bottom: 1px solid #00ffcc; padding-bottom: 5px; cursor: move;">
+                Zeus Awareness HUD
+            </h3>
+            <div id="zeus-server-ip" style="margin-bottom: 10px; font-weight: bold; color: #ff00ff;">
+                Server IP: Waiting...
+            </div>
+            <div style="margin-bottom: 10px;">
+                <button id="zeus-hud-toggle" style="background: #44ff44; color: black; border: none; border-radius: 4px; padding: 5px 10px; cursor: pointer; width: 100%; margin-bottom: 5px;">
+                    Disable HUD Overlays
+                </button>
+                <button id="zeus-bot-toggle" style="background: #44ff44; color: black; border: none; border-radius: 4px; padding: 5px 10px; cursor: pointer; width: 100%; margin-bottom: 5px;">
+                    Bot Control: ON
+                </button>
+                <button id="zeus-record-toggle" style="background: #444; color: white; border: none; border-radius: 4px; padding: 5px 10px; cursor: pointer; width: 100%; margin-bottom: 5px;">
+                    Recording: OFF
+                </button>
+            </div>
+            <div id="zeus-runtime-status" style="font-size: 11px; color: #aaa; margin-bottom: 8px;">
+                Bridge: Connecting...
+            </div>
+            <div id="zeus-behavior-status" style="font-size: 11px; color: #aaa; margin-bottom: 8px;">
+                Behavior: NORMAL
+            </div>
+            <div id="zeus-shadow-status" style="font-size: 11px; color: #aaa; margin-bottom: 8px; line-height: 1.35;">
+                Shadow: OFF
+            </div>
+            <div id="zeus-recording-status" style="font-size: 11px; color: #aaa; margin-bottom: 10px;">
+                Session Recording: Idle
+            </div>
+            <div style="font-size: 11px; color: #aaa;">
+                - Scroll wheel: Unlock Camera Zoom<br>
+                - Purple Targets: Top 10 Leaderboard
+            </div>
+        `;
+        document.body.appendChild(zeusPanel);
+
+        document.getElementById('zeus-hud-toggle').onclick = (e) => {
+            isHudActive = !isHudActive;
+            e.target.innerText = isHudActive ? "Disable HUD Overlays" : "Enable HUD Overlays";
+            e.target.style.backgroundColor = isHudActive ? "#44ff44" : "#ff4444";
+            e.target.style.color = isHudActive ? "black" : "white";
+        };
+        document.getElementById('zeus-bot-toggle').onclick = () => {
+            isBotEnabled = !isBotEnabled;
+            if (!isBotEnabled) {
+                latestBotDecision = null;
+            }
+            updateControlStatus();
+            updateDecisionHud();
+        };
+        document.getElementById('zeus-record-toggle').onclick = () => toggleRecording();
+
+        attachDraggable(zeusPanel, document.getElementById('zeus-panel-title'));
+        updateControlStatus();
+    }
+
+    function sendControlState() {
+        if (botConnected && botWs && botWs.readyState === WebSocket.OPEN) {
+            botWs.send(JSON.stringify({
+                control: {
+                    bot_enabled: isBotEnabled,
+                    recording_enabled: isRecordingEnabled,
+                    behavior_mode: currentBehaviorMode,
+                },
+            }));
+        }
+    }
+
+    function toggleRecording() {
+        isRecordingEnabled = !isRecordingEnabled;
+        if (!isRecordingEnabled) {
+            lastRecordingPath = null;
+        }
+        updateControlStatus();
+        sendControlState();
+    }
+
+    function toggleBehaviorMode() {
+        currentBehaviorMode = currentBehaviorMode === 'shadow' ? 'normal' : 'shadow';
+        try {
+            localStorage.setItem(BEHAVIOR_MODE_STORAGE_KEY, currentBehaviorMode);
+        } catch (e) {
+            // Ignore storage failures in private or restricted browser contexts.
+        }
+        updateControlStatus();
+        sendControlState();
+    }
+
+    function onKeyDown(e) {
+        if (e.key === 'F2') {
+            if (e.repeat) return;
+            toggleBehaviorMode();
+            e.preventDefault();
+            e.stopPropagation();
+        }
+        if (e.key === 'F3') {
+            if (e.repeat) return;
+            toggleRecording();
+            e.preventDefault();
+            e.stopPropagation();
+        }
+    }
+    addRuntimeListener(window, 'keydown', onKeyDown, true);
+
+    function createDecisionHud() {
+        decisionHud = document.createElement('div');
+        decisionHud.id = 'zeus-decision-hud';
+        decisionHud.style.position = 'fixed';
+        decisionHud.style.top = '10px';
+        decisionHud.style.right = '10px';
+        decisionHud.style.display = 'flex';
+        decisionHud.style.alignItems = 'center';
+        decisionHud.style.gap = '8px';
+        decisionHud.style.padding = '6px 10px';
+        decisionHud.style.backgroundColor = 'rgba(0, 0, 0, 0.72)';
+        decisionHud.style.border = '1px solid rgba(255, 255, 255, 0.18)';
+        decisionHud.style.borderRadius = '6px';
+        decisionHud.style.color = '#44ff44';
+        decisionHud.style.fontFamily = 'Arial, sans-serif';
+        decisionHud.style.fontSize = '12px';
+        decisionHud.style.fontWeight = '700';
+        decisionHud.style.letterSpacing = '0';
+        decisionHud.style.pointerEvents = 'auto';
+        decisionHud.style.cursor = 'move';
+        decisionHud.style.zIndex = '999999';
+        decisionHud.style.userSelect = 'none';
+        decisionHud.innerHTML = '<span id="zeus-decision-dot" style="width: 8px; height: 8px; border-radius: 999px; background: #44ff44; display: inline-block;"></span><span id="zeus-decision-label">SAFE</span>';
+        document.body.appendChild(decisionHud);
+        attachDraggable(decisionHud);
+    }
+
+    function shadowStatusHtml() {
+        if (currentBehaviorMode !== 'shadow') {
+            return 'Shadow: OFF';
+        }
+        const decision = latestBotDecision && typeof latestBotDecision === 'object' ? latestBotDecision : {};
+        const targetId = decision.shadow_target_id;
+        if (targetId === undefined || targetId === null) {
+            return 'Shadow: NO TARGET';
+        }
+        const offset = Number.isFinite(decision.shadow_distance_error) ? Math.round(decision.shadow_distance_error) : '&mdash;';
+        const boost = decision.shadow_target_boosting === true || decision.requested_boost === true ? 'MATCH' : 'HOLD';
+        const gate = typeof decision.safety_gate_reason === 'string' ? decision.safety_gate_reason : 'none';
+        return `Shadow: TARGET ${targetId}<br>Lock: LOCK<br>Offset: ${offset === '&mdash;' ? offset : `${offset >= 0 ? '+' : ''}${offset}`}<br>Boost: ${boost}<br>Gate: ${gate}`;
+    }
+
+    function updateDecisionHud() {
+        if (!decisionHud) return;
+        const state = decisionHudState(latestBotDecision);
+        const label = decisionHud.querySelector('#zeus-decision-label');
+        const dot = decisionHud.querySelector('#zeus-decision-dot');
+        if (label) label.textContent = state.label;
+        if (dot) dot.style.backgroundColor = state.color;
+        decisionHud.style.color = state.color;
+        decisionHud.style.opacity = isHudActive ? '1' : '0.45';
+    }
+
+    function updateControlStatus() {
+        const botButton = document.getElementById('zeus-bot-toggle');
+        const recordButton = document.getElementById('zeus-record-toggle');
+        const runtimeStatus = document.getElementById('zeus-runtime-status');
+        const behaviorStatus = document.getElementById('zeus-behavior-status');
+        const shadowStatus = document.getElementById('zeus-shadow-status');
+        const recordingStatus = document.getElementById('zeus-recording-status');
+
+        if (botButton) {
+            botButton.textContent = isBotEnabled ? 'Bot Control: ON' : 'Bot Control: OFF';
+            botButton.style.backgroundColor = isBotEnabled ? '#44ff44' : '#666';
+            botButton.style.color = isBotEnabled ? 'black' : 'white';
+        }
+        if (recordButton) {
+            recordButton.textContent = isRecordingEnabled ? 'Recording: ON' : 'Recording: OFF';
+            recordButton.style.backgroundColor = isRecordingEnabled ? '#ff4444' : '#444';
+            recordButton.style.color = 'white';
+        }
+        if (runtimeStatus) {
+            runtimeStatus.textContent = `Bridge: ${botConnected ? 'Connected' : 'Disconnected'} | Bot: ${isBotEnabled ? 'ON' : 'OFF'}`;
+            runtimeStatus.style.color = botConnected ? '#9dff9d' : '#aaa';
+        }
+        if (behaviorStatus) {
+            behaviorStatus.textContent = `Behavior: ${currentBehaviorMode === 'shadow' ? 'SHADOW' : 'NORMAL'}`;
+            behaviorStatus.style.color = currentBehaviorMode === 'shadow' ? '#ffd84d' : '#aaa';
+        }
+        if (shadowStatus) {
+            shadowStatus.innerHTML = shadowStatusHtml();
+            shadowStatus.style.color = currentBehaviorMode === 'shadow' ? '#ffd84d' : '#aaa';
+        }
+        if (recordingStatus) {
+            if (isRecordingEnabled) {
+                recordingStatus.textContent = 'Session Recording: Active';
+                recordingStatus.style.color = '#ff9d9d';
+            } else if (lastRecordingPath) {
+                const parts = lastRecordingPath.split(/[/\\\\]/);
+                recordingStatus.textContent = `Session Recording: Saved ${parts[parts.length - 1]}`;
+                recordingStatus.style.color = '#9dff9d';
+            } else {
+                recordingStatus.textContent = 'Session Recording: Idle';
+                recordingStatus.style.color = '#aaa';
+            }
+        }
+    }
+
+    // ==========================================
+    // 3. Leaderboard Parsing
+    // ==========================================
+    function getTopPlayers() {
+        let players = [];
+        if (window.lbn && window.lbn.innerText) {
+            let lines = window.lbn.innerText.split('\n');
+            for(let i=0; i<lines.length; i++) {
+                // Remove the "#1" prefix if it gets caught in innerText
+                let name = lines[i].replace(/^[0-9#\s]+/, '').trim();
+                if (name.length > 0) players.push(name);
+            }
+        }
+        return players;
+    }
+
+    // ==========================================
+    // 4. Fullscreen Overlay & Radar
+    // ==========================================
+    let hudCanvas;
+    let hudCtx;
+
+    function createHUD() {
+        hudCanvas = document.createElement('canvas');
+        hudCanvas.style.position = 'absolute';
+        hudCanvas.style.top = '0';
+        hudCanvas.style.left = '0';
+        hudCanvas.style.pointerEvents = 'none';
+        hudCanvas.style.zIndex = '999998';
+        document.body.appendChild(hudCanvas);
+        hudCtx = hudCanvas.getContext('2d');
+
+        function onResize() {
+            hudCanvas.width = window.innerWidth;
+            hudCanvas.height = window.innerHeight;
+        }
+        addRuntimeListener(window, 'resize', onResize);
+        hudCanvas.width = window.innerWidth;
+        hudCanvas.height = window.innerHeight;
+    }
+
+    function updateHUD() {
+        if (!hudCtx) return;
+        hudCtx.clearRect(0, 0, hudCanvas.width, hudCanvas.height);
+
+        // Update Server IP
+        if (window.bso && window.bso.ip) {
+            let ipElement = document.getElementById('zeus-server-ip');
+            if (ipElement) ipElement.innerText = "Server IP: " + window.bso.ip;
+        }
+
+        if (!isHudActive || !window.slither) return;
+
+        const player = window.slither;
+        const csc = window.csc || 1;
+        const screenCenterX = window.innerWidth / 2;
+        const screenCenterY = window.innerHeight / 2;
+        const gsc = (window.true_gsc || window.gsc) * csc;
+        const view_xx = window.view_xx;
+        const view_yy = window.view_yy;
+
+        let topPlayers = getTopPlayers();
+        let hvtApproaching = false;
+
+        // Draw Snakes
+        if (window.slithers) {
+            for (let i = 0; i < window.slithers.length; i++) {
+                let s = window.slithers[i];
+                if (!s || s.dead) continue;
+
+                let isMe = (s === player);
+                let sName = s.nk || "Unnamed";
+                let isHVT = topPlayers.includes(sName);
+
+                if (isMe) continue; // Don't draw screen overlays for self
+
+                // --- World Overlay (Screen Space) ---
+                let sx = (s.xx + (s.fx || 0) - view_xx) * gsc + screenCenterX;
+                let sy = (s.yy + (s.fy || 0) - view_yy) * gsc + screenCenterY;
+
+                // Only draw text/overlays if snake head is on-screen
+                if (sx > -100 && sx < window.innerWidth + 100 && sy > -100 && sy < window.innerHeight + 100) {
+
+                    // High-Value Target Reticle and Trajectory
+                    if (isHVT) {
+                        hvtApproaching = true;
+
+                        // Reticle
+                        hudCtx.beginPath();
+                        hudCtx.arc(sx, sy, 45 * gsc, 0, Math.PI * 2);
+                        hudCtx.strokeStyle = 'rgba(255, 0, 255, 0.8)';
+                        hudCtx.lineWidth = 3;
+                        hudCtx.setLineDash([10, 5]);
+                        hudCtx.stroke();
+                        hudCtx.setLineDash([]);
+
+                        // Trajectory Cone (2 second prediction)
+                        let speed = s.sp || 5.79;
+                        let tx = s.xx + Math.cos(s.ang) * speed * 60; // 60 frames = 2 seconds
+                        let ty = s.yy + Math.sin(s.ang) * speed * 60;
+                        let sx2 = (tx - view_xx) * gsc + screenCenterX;
+                        let sy2 = (ty - view_yy) * gsc + screenCenterY;
+
+                        hudCtx.beginPath();
+                        hudCtx.moveTo(sx, sy);
+                        hudCtx.lineTo(sx2 - Math.cos(s.ang - 0.2) * 20, sy2 - Math.sin(s.ang - 0.2) * 20);
+                        hudCtx.lineTo(sx2 - Math.cos(s.ang + 0.2) * 20, sy2 - Math.sin(s.ang + 0.2) * 20);
+                        hudCtx.closePath();
+                        hudCtx.fillStyle = 'rgba(255, 0, 255, 0.2)';
+                        hudCtx.fill();
+                    }
+                }
+
+                // 2 & 3. Tactical Mass Display & Proximity Warning System
+                let danger = false;
+                if (s.pts) {
+                    for (let j = 0; j < s.pts.length; j += 3) { // Sample every 3rd point for performance
+                        let p = s.pts[j];
+                        if (p && !p.dying) {
+                            let dx = player.xx - p.xx;
+                            let dy = player.yy - p.yy;
+                            let dist = Math.sqrt(dx*dx + dy*dy);
+
+                            // Threat threshold based on player size and their speed
+                            if (dist < 400) {
+                                danger = true;
+                                let px = (p.xx + (p.fx || 0) - view_xx) * gsc + screenCenterX;
+                                let py = (p.yy + (p.fy || 0) - view_yy) * gsc + screenCenterY;
+
+                                // Draw Threat Tether
+                                hudCtx.beginPath();
+                                hudCtx.moveTo(screenCenterX, screenCenterY); // Player center
+                                hudCtx.lineTo(px, py);
+                                hudCtx.strokeStyle = 'rgba(255, 0, 0, 0.6)';
+                                hudCtx.lineWidth = 2;
+                                hudCtx.setLineDash([5, 5]);
+                                hudCtx.stroke();
+                                hudCtx.setLineDash([]);
+                            }
+                        }
+                    }
+                }
+
+                // Draw FOV Ring (Red if dangerous)
+                if (sx > -100 && sx < window.innerWidth + 100 && sy > -100 && sy < window.innerHeight + 100) {
+                    let their_dgsc = 0.64285 + 0.514285714 / Math.max(1, ((s.sct || 0) + 16) / 36);
+                    let base_fov_radius = 800 / their_dgsc;
+
+                    hudCtx.beginPath();
+                    hudCtx.arc(sx, sy, base_fov_radius * gsc, 0, Math.PI * 2);
+                    if (danger) {
+                        hudCtx.strokeStyle = 'rgba(255, 0, 0, 0.9)';
+                        hudCtx.lineWidth = 3;
+                    } else {
+                        hudCtx.strokeStyle = isHVT ? 'rgba(255, 0, 255, 0.4)' : 'rgba(255, 255, 255, 0.2)';
+                        hudCtx.lineWidth = 1;
+                    }
+                    hudCtx.stroke();
+
+                    // Tactical Mass Display
+                    if (window.fpsls && window.fmlts && s.sct !== undefined) {
+                        let mass = Math.floor(15 * (window.fpsls[s.sct] + s.fam / window.fmlts[s.sct] - 1) - 5);
+                        if (mass > 0) {
+                            hudCtx.font = "bold 14px Arial";
+                            hudCtx.fillStyle = isHVT ? '#FF00FF' : (danger ? '#FF0000' : '#FFFFFF');
+                            hudCtx.textAlign = 'center';
+                            hudCtx.fillText(`Mass: ${mass}`, sx, sy - 30);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1. Titan Tracker (High-Value Food Beacons)
+        if (window.foods && window.foods_c) {
+            for (let i = 0; i < window.foods_c; i++) {
+                let f = window.foods[i];
+                if (f && f.sz > 30) { // Only track massive food drops
+                    let fx = (f.xx - view_xx) * gsc + screenCenterX;
+                    let fy = (f.yy - view_yy) * gsc + screenCenterY;
+
+                    // If food is on screen, draw a beacon over it
+                    if (fx > -50 && fx < window.innerWidth + 50 && fy > -50 && fy < window.innerHeight + 50) {
+                        hudCtx.beginPath();
+                        hudCtx.arc(fx, fy, f.sz * gsc * 1.5, 0, Math.PI * 2);
+                        hudCtx.strokeStyle = 'rgba(0, 255, 0, 0.8)';
+                        hudCtx.lineWidth = 2;
+                        hudCtx.stroke();
+
+                        hudCtx.beginPath();
+                        hudCtx.arc(fx, fy, f.sz * gsc * 0.5, 0, Math.PI * 2);
+                        hudCtx.fillStyle = 'rgba(0, 255, 0, 0.3)';
+                        hudCtx.fill();
+                    } else {
+                        // If food is off screen, draw an arrow at the edge pointing to it
+                        let dx = fx - screenCenterX;
+                        let dy = fy - screenCenterY;
+                        let dist = Math.sqrt(dx*dx + dy*dy);
+                        let nx = dx / dist;
+                        let ny = dy / dist;
+
+                        // Push arrow inside the screen edge
+                        let edgeDist = Math.min(window.innerWidth / 2 - 50, window.innerHeight / 2 - 50);
+                        let ax = screenCenterX + nx * edgeDist;
+                        let ay = screenCenterY + ny * edgeDist;
+
+                        // Draw green arrow
+                        hudCtx.beginPath();
+                        hudCtx.moveTo(ax, ay);
+                        hudCtx.lineTo(ax - nx * 15 - ny * 10, ay - ny * 15 + nx * 10);
+                        hudCtx.lineTo(ax - nx * 15 + ny * 10, ay - ny * 15 - nx * 10);
+                        hudCtx.closePath();
+                        hudCtx.fillStyle = 'rgba(0, 255, 0, 0.8)';
+                        hudCtx.fill();
+                    }
+                }
+            }
+        }
+
+        // --- Screen-Edge Threat Warning ---
+        if (hvtApproaching) {
+            hudCtx.strokeStyle = 'rgba(255, 0, 255, 0.4)';
+            hudCtx.lineWidth = 15;
+            hudCtx.strokeRect(0, 0, hudCanvas.width, hudCanvas.height);
+        }
+    }
+
+    // ==========================================
+    // 5. Startup Hook
+    // ==========================================
+    trackTimeout(setTimeout(() => {
+        if (runtime.disposed) return;
+        try {
+            createZeusPanel();
+            createHUD();
+            createDecisionHud();
+            console.log("Zeus Awareness HUD initialized.");
+
+            // Render loop at ~30 FPS
+            trackInterval(setInterval(() => {
+                if (runtime.disposed) return;
+                updateHUD();
+                updateDecisionHud();
+                if (typeof sendBotData === 'function') sendBotData();
+            }, 30));
+        } catch(e) {
+            console.error("Failed to initialize Zeus panel:", e);
+        }
+    }, 1500));
+
+    // ==========================================
+    // 6. Bot Bridge Connection
+    // ==========================================
+    let botWs = null;
+    let botConnected = false;
+
+    function connectBot() {
+        if (runtime.disposed) return;
+        botWs = new WebSocket('ws://localhost:8765');
+        runtime.botWs = botWs;
+        botWs.onopen = () => {
+            if (runtime.disposed || runtime.botWs !== botWs) return;
+            console.log("Connected to Live Bot AI!");
+            botConnected = true;
+            let ipElement = document.getElementById('zeus-server-ip');
+            if (ipElement) ipElement.innerText += " [BOT ACTIVE]";
+            updateControlStatus();
+        };
+        botWs.onclose = () => {
+            if (runtime.disposed || runtime.botWs !== botWs) return;
+            botConnected = false;
+            latestBotDecision = null;
+            updateControlStatus();
+            trackTimeout(setTimeout(connectBot, 2000));
+        };
+        botWs.onmessage = (msg) => {
+            if (runtime.disposed || runtime.botWs !== botWs) return;
+            let data = JSON.parse(msg.data);
+            latestBotDecision = (data && typeof data.decision === 'object') ? data.decision : null;
+            if (typeof data.recording_enabled === 'boolean') {
+                isRecordingEnabled = data.recording_enabled;
+            }
+            if (typeof data.recording_path === 'string') {
+                lastRecordingPath = data.recording_path;
+            }
+            if (data.behavior_mode === 'shadow' || data.behavior_mode === 'normal') {
+                currentBehaviorMode = data.behavior_mode;
+            }
+            if (data.target_x !== undefined && data.target_y !== undefined && window.slither && isBotEnabled) {
+                // Override mouse controls for the engine
+                window.xm = data.target_x - window.slither.xx;
+                window.ym = data.target_y - window.slither.yy;
+
+                // Force boost if requested
+                if (data.boost) {
+                    window.setAcceleration(1);
+                } else {
+                    window.setAcceleration(0);
+                }
+            }
+            updateControlStatus();
+            updateDecisionHud();
+        };
+    }
+
+    function sendBotData() {
+        if (runtime.disposed || !botConnected || !botWs || botWs.readyState !== WebSocket.OPEN) return;
+
+        const shouldStreamState = isBotEnabled || isRecordingEnabled;
+        if (!window.slither) {
+            if (shouldStreamState && isRecordingEnabled && lastKnownSnake) {
+                botWs.send(JSON.stringify({
+                    my_snake: null,
+                    snakes: [],
+                    foods: [],
+                    map_radius: window.grd || 40000,
+                    control: {
+                        bot_enabled: isBotEnabled,
+                        recording_enabled: isRecordingEnabled,
+                        behavior_mode: currentBehaviorMode,
+                    },
+                    session_event: {
+                        type: 'death',
+                        snake_id: lastKnownSnake.id,
+                        mass: lastKnownSnake.mass,
+                    },
+                }));
+                lastKnownSnake = null;
+            }
+            return;
+        }
+
+        lastKnownSnake = {
+            id: window.slither.id,
+            mass: window.slither.sct ? window.slither.sct * 15 : 15,
+        };
+        if (!shouldStreamState) return;
+
+        let state = {
+            my_snake: {
+                id: window.slither.id,
+                x: window.slither.xx,
+                y: window.slither.yy,
+                angle: window.slither.ang,
+                wang: window.slither.wang,
+                speed: window.slither.sp,
+                control_x: window.xm,
+                control_y: window.ym,
+                control_heading: Math.atan2(window.ym || 0, window.xm || 0),
+                inferred_boosting: !!(window.slither.sp && window.slither.sp > 6.5),
+                mass: window.slither.sct ? window.slither.sct * 15 : 15,
+                trail: window.slither.pts ? window.slither.pts.map(p => ({x: p.xx, y: p.yy})) : []
+            },
+            snakes: [],
+            foods: [],
+            map_radius: window.grd || 40000,
+            control: {
+                bot_enabled: isBotEnabled,
+                recording_enabled: isRecordingEnabled,
+                behavior_mode: currentBehaviorMode,
+            }
+        };
+
+        if (window.slithers) {
+            for (let i=0; i<window.slithers.length; i++) {
+                let s = window.slithers[i];
+                if (!s || s === window.slither) continue;
+                state.snakes.push({
+                    id: s.id,
+                    x: s.xx,
+                    y: s.yy,
+                    angle: s.ang,
+                    wang: s.wang,
+                    speed: s.sp,
+                    mass: s.sct ? s.sct * 15 : 15,
+                    dead: s.dead,
+                    trail: s.pts ? s.pts.map(p => ({x: p.xx, y: p.yy})) : []
+                });
+            }
+        }
+
+        // foods and preys
+        if (window.foods) {
+            for(let i=0; i<window.foods_c; i++) {
+                let f = window.foods[i];
+                if (f) state.foods.push({x: f.xx, y: f.yy, value: f.sz});
+            }
+        }
+
+        if (window.preys) {
+            for(let i=0; i<window.preys.length; i++) {
+                let p = window.preys[i];
+                if (p) {
+                    state.foods.push({x: p.xx, y: p.yy, value: p.sz || 5, is_prey: true});
+                }
+            }
+        }
+
+        botWs.send(JSON.stringify(state));
+    }
+
+    // Attempt connection immediately
+    connectBot();
+
+})();
