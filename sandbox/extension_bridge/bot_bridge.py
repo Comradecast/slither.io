@@ -347,6 +347,9 @@ def _compact_unified_candidates(candidates: object) -> list[dict[str, object]]:
             "collision_chain_penalty": candidate.get("collision_chain_penalty"),
             "nearest_body_clearance": candidate.get("nearest_body_clearance"),
             "nearest_head_clearance": candidate.get("nearest_head_clearance"),
+            "min_projected_body_clearance": candidate.get("min_projected_body_clearance"),
+            "min_projected_head_clearance": candidate.get("min_projected_head_clearance"),
+            "trajectory_clearance_score": candidate.get("trajectory_clearance_score"),
             "collision_risk": candidate.get("collision_risk"),
             "enemy_head_intercept_risk": candidate.get("enemy_head_intercept_risk"),
             "reason": candidate.get("reason"),
@@ -443,6 +446,13 @@ def _build_compact_record(
         "unified_scorer_top_candidates": _compact_unified_candidates(
             decision.get("unified_scorer_top_candidates") if isinstance(decision, dict) else None
         ),
+        "unified_scorer_candidate_count": decision.get("unified_scorer_candidate_count") if isinstance(decision, dict) else None,
+        "unified_scorer_heading_span": decision.get("unified_scorer_heading_span") if isinstance(decision, dict) else None,
+        "unified_scorer_top_heading_span": decision.get("unified_scorer_top_heading_span") if isinstance(decision, dict) else None,
+        "unified_scorer_unique_top_headings": decision.get("unified_scorer_unique_top_headings") if isinstance(decision, dict) else None,
+        "unified_scorer_score_spread": decision.get("unified_scorer_score_spread") if isinstance(decision, dict) else None,
+        "unified_scorer_clearance_score_spread": decision.get("unified_scorer_clearance_score_spread") if isinstance(decision, dict) else None,
+        "unified_scorer_turn_cost_spread": decision.get("unified_scorer_turn_cost_spread") if isinstance(decision, dict) else None,
         "unified_scorer_override_active": decision.get("unified_scorer_override_active") if isinstance(decision, dict) else None,
         "unified_scorer_override_reason": decision.get("unified_scorer_override_reason") if isinstance(decision, dict) else None,
         "unified_scorer_score_delta": decision.get("unified_scorer_score_delta") if isinstance(decision, dict) else None,

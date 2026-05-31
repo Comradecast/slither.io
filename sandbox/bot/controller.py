@@ -388,6 +388,9 @@ class BotController:
             "collision_chain_penalty": score.collision_chain_penalty,
             "nearest_body_clearance": score.nearest_body_clearance,
             "nearest_head_clearance": score.nearest_head_clearance,
+            "min_projected_body_clearance": score.min_projected_body_clearance,
+            "min_projected_head_clearance": score.min_projected_head_clearance,
+            "trajectory_clearance_score": score.trajectory_clearance_score,
             "collision_risk": score.collision_risk,
             "enemy_head_intercept_risk": score.enemy_head_intercept_risk,
             "reason": score.reason,
@@ -452,6 +455,13 @@ class BotController:
                 self._compact_heading_score(score)
                 for score in choice.top_candidates
             ],
+            "unified_scorer_candidate_count": choice.candidate_count,
+            "unified_scorer_heading_span": choice.heading_span,
+            "unified_scorer_top_heading_span": choice.top_heading_span,
+            "unified_scorer_unique_top_headings": choice.unique_top_headings,
+            "unified_scorer_score_spread": choice.score_spread,
+            "unified_scorer_clearance_score_spread": choice.clearance_score_spread,
+            "unified_scorer_turn_cost_spread": choice.turn_cost_spread,
             "unified_scorer_override_active": override_active,
             "unified_scorer_override_reason": override_reason if override_active else None,
             "unified_scorer_score_delta": score_delta,

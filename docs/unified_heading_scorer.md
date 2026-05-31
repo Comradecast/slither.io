@@ -62,3 +62,39 @@ unified_scorer_override_frames_count
 ```
 
 The next live validation question is whether `nearest_body_clearance` improves, or at least degrades more slowly, after scorer override activates. If clearance still worsens under scorer control, do not expand control; recalibrate scorer weights first.
+
+## v0.31.2-candidate-trajectory-clearance
+
+A live emergency-control recording showed heading diversity collapse: top scorer candidates repeatedly locked into a tiny arc near the current heading. The scorer was over-relying on turn cost because all candidates shared the same current/global clearance values.
+
+The scorer now adds candidate-specific projected clearance over short horizons:
+
+```text
+t+1 frame
+t+3 frames
+t+6 frames
+```
+
+For each heading it records projected body clearance, projected head clearance, minimum projected clearances, projected clearance trend, and a `trajectory_clearance_score`. This lets emergency scoring prefer headings that improve clearance instead of choosing the lowest-turn heading when all current clearances are already bad.
+
+Additional diversity telemetry:
+
+```text
+unified_scorer_candidate_count
+unified_scorer_heading_span
+unified_scorer_top_heading_span
+unified_scorer_unique_top_headings
+unified_scorer_score_spread
+unified_scorer_clearance_score_spread
+unified_scorer_turn_cost_spread
+```
+
+Compact top candidates now include:
+
+```text
+min_projected_body_clearance
+min_projected_head_clearance
+trajectory_clearance_score
+```
+
+Emergency control scope remains unchanged. Boost policy remains unchanged. Future live validation should check that candidate count remains much larger than three, top candidates do not stay locked to a tiny heading arc, `trajectory_clearance_score` differs across candidates, and `nearest_body_clearance` improves or degrades more slowly after scorer override activates.

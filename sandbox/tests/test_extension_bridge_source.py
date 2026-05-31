@@ -243,6 +243,13 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
             "unified_scorer_original_final_heading": 0.5,
             "unified_scorer_applied_heading": 1.5,
             "unified_scorer_override_frames_count": 4,
+            "unified_scorer_candidate_count": 35,
+            "unified_scorer_heading_span": 6.08,
+            "unified_scorer_top_heading_span": 1.57,
+            "unified_scorer_unique_top_headings": 3,
+            "unified_scorer_score_spread": 900.0,
+            "unified_scorer_clearance_score_spread": 1.25,
+            "unified_scorer_turn_cost_spread": 3.14,
             "unified_scorer_top_candidates": [
                 {
                     "heading": 1.5,
@@ -256,6 +263,9 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
                     "collision_chain_penalty": 16.0,
                     "nearest_body_clearance": 36.0,
                     "nearest_head_clearance": 18.0,
+                    "min_projected_body_clearance": 48.0,
+                    "min_projected_head_clearance": 24.0,
+                    "trajectory_clearance_score": 0.3,
                     "collision_risk": 0.0,
                     "enemy_head_intercept_risk": 0.0,
                     "reason": None,
@@ -293,9 +303,18 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["unified_scorer_original_final_heading"] == 0.5
     assert record["unified_scorer_applied_heading"] == 1.5
     assert record["unified_scorer_override_frames_count"] == 4
+    assert record["unified_scorer_candidate_count"] == 35
+    assert record["unified_scorer_heading_span"] == 6.08
+    assert record["unified_scorer_top_heading_span"] == 1.57
+    assert record["unified_scorer_unique_top_headings"] == 3
+    assert record["unified_scorer_score_spread"] == 900.0
+    assert record["unified_scorer_clearance_score_spread"] == 1.25
+    assert record["unified_scorer_turn_cost_spread"] == 3.14
     assert len(record["unified_scorer_top_candidates"]) == 3
     assert record["unified_scorer_top_candidates"][0]["heading"] == 1.5
     assert record["unified_scorer_top_candidates"][0]["nearest_body_clearance"] == 36.0
+    assert record["unified_scorer_top_candidates"][0]["min_projected_body_clearance"] == 48.0
+    assert record["unified_scorer_top_candidates"][0]["trajectory_clearance_score"] == 0.3
 
 
 def test_compact_record_flattens_safety_gate_fields_from_nested_quality_fallbacks():
@@ -354,3 +373,10 @@ def test_compact_record_missing_quality_objects_keeps_flattened_keys_null():
     assert record["unified_scorer_original_final_heading"] is None
     assert record["unified_scorer_applied_heading"] is None
     assert record["unified_scorer_override_frames_count"] is None
+    assert record["unified_scorer_candidate_count"] is None
+    assert record["unified_scorer_heading_span"] is None
+    assert record["unified_scorer_top_heading_span"] is None
+    assert record["unified_scorer_unique_top_headings"] is None
+    assert record["unified_scorer_score_spread"] is None
+    assert record["unified_scorer_clearance_score_spread"] is None
+    assert record["unified_scorer_turn_cost_spread"] is None

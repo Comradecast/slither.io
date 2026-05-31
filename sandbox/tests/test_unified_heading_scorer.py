@@ -40,6 +40,22 @@ def test_unified_heading_scorer_returns_candidate_choice():
     assert isinstance(choice, UnifiedHeadingChoice)
     assert len(choice.top_candidates) == 3
     assert choice.best_heading_score.total_score == pytest.approx(choice.selected_score)
+    assert choice.candidate_count >= 32
+    assert choice.heading_span > math.pi
+    assert choice.unique_top_headings == 3
+
+
+def test_candidate_generation_evaluates_more_than_tiny_arc():
+    choice = UnifiedHeadingScorer().choose(
+        _state(),
+        current_heading=0.1,
+        requested_heading=0.2,
+        final_heading=0.3,
+    )
+
+    assert choice.candidate_count > 3
+    assert choice.heading_span > math.radians(300.0)
+    assert choice.turn_cost_spread > 3.0
 
 
 def test_negative_body_clearance_penalizes_even_when_collision_risk_is_zero():
@@ -60,6 +76,31 @@ def test_negative_body_clearance_penalizes_even_when_collision_risk_is_zero():
     assert score.nearest_body_clearance < 0.0
     assert score.body_clearance_score < 0.0
     assert score.reason == "negative_body_clearance"
+
+
+def test_candidate_specific_projected_clearance_differs_by_heading():
+    my_radius = Config.get_radius(Config.INITIAL_MASS)
+    obstacle = PerceivedObstacle(
+        pos=Vector2(8, 0),
+        source_id=2,
+        distance=8.0,
+        radius=my_radius,
+    )
+    scorer = UnifiedHeadingScorer()
+    into_body = scorer.score_heading(
+        _state(obstacles=[obstacle]),
+        0.0,
+        current_heading=0.0,
+    )
+    across_body = scorer.score_heading(
+        _state(obstacles=[obstacle]),
+        math.pi / 2,
+        current_heading=0.0,
+    )
+
+    assert into_body.min_projected_body_clearance != across_body.min_projected_body_clearance
+    assert across_body.min_projected_body_clearance > into_body.min_projected_body_clearance
+    assert across_body.trajectory_clearance_score > into_body.trajectory_clearance_score
 
 
 def test_higher_body_clearance_scores_better_than_negative_clearance():
@@ -92,6 +133,70 @@ def test_higher_body_clearance_scores_better_than_negative_clearance():
 
     assert safer.body_clearance_score > negative.body_clearance_score
     assert safer.total_score > negative.total_score
+
+
+def test_projected_clearance_can_beat_low_turn_stuck_heading():
+    my_radius = Config.get_radius(Config.INITIAL_MASS)
+    obstacle = PerceivedObstacle(
+        pos=Vector2(8, 0),
+        source_id=2,
+        distance=8.0,
+        radius=my_radius,
+    )
+    scorer = UnifiedHeadingScorer()
+    low_turn_stuck = scorer.score_heading(
+        _state(obstacles=[obstacle]),
+        0.0,
+        current_heading=0.0,
+    )
+    escape_lane = scorer.score_heading(
+        _state(obstacles=[obstacle]),
+        math.pi / 2,
+        current_heading=0.0,
+    )
+
+    assert low_turn_stuck.turn_cost_penalty < escape_lane.turn_cost_penalty
+    assert escape_lane.total_score > low_turn_stuck.total_score
+
+
+def test_negative_global_clearance_does_not_flatten_projected_clearance_scores():
+    my_radius = Config.get_radius(Config.INITIAL_MASS)
+    obstacle = PerceivedObstacle(
+        pos=Vector2(8, 0),
+        source_id=2,
+        distance=8.0,
+        radius=my_radius,
+    )
+    choice = UnifiedHeadingScorer().choose(
+        _state(obstacles=[obstacle]),
+        current_heading=0.0,
+        requested_heading=0.0,
+        final_heading=0.0,
+    )
+
+    assert choice.clearance_score_spread > 0.0
+    assert choice.top_heading_span > 0.0
+    assert choice.top_candidates[0].heading != pytest.approx(0.0)
+
+
+def test_top_candidates_follow_projected_clearance_not_fixed_tiny_arc():
+    my_radius = Config.get_radius(Config.INITIAL_MASS)
+    obstacle = PerceivedObstacle(
+        pos=Vector2(8, 0),
+        source_id=2,
+        distance=8.0,
+        radius=my_radius,
+    )
+    choice = UnifiedHeadingScorer().choose(
+        _state(obstacles=[obstacle]),
+        current_heading=0.0,
+        requested_heading=0.0,
+        final_heading=0.0,
+    )
+    top_headings = [round(score.heading, 3) for score in choice.top_candidates]
+
+    assert top_headings != [0.0, 0.196, 0.393]
+    assert any(abs(abs(score.heading) - math.pi / 2) < math.radians(30.0) for score in choice.top_candidates)
 
 
 def test_enemy_head_intercept_risk_penalizes_heading():
@@ -156,6 +261,11 @@ def test_controller_records_unified_scorer_telemetry_without_changing_final_acti
     assert controller.last_decision["unified_scorer_final_score"] is not None
     assert isinstance(controller.last_decision["unified_scorer_agrees_with_final"], bool)
     assert len(controller.last_decision["unified_scorer_top_candidates"]) == 3
+    assert controller.last_decision["unified_scorer_candidate_count"] >= 32
+    assert controller.last_decision["unified_scorer_heading_span"] > math.pi
+    assert controller.last_decision["unified_scorer_score_spread"] >= 0.0
+    assert controller.last_decision["unified_scorer_clearance_score_spread"] >= 0.0
+    assert controller.last_decision["unified_scorer_turn_cost_spread"] >= 0.0
 
 
 def test_missing_geometry_does_not_crash_scorer():
