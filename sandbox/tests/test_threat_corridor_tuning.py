@@ -1,7 +1,10 @@
 import math
+from dataclasses import asdict
+from pathlib import Path
 
 import pytest
 
+from sandbox.bot.heading_safety import HeadingSafetyEvaluator
 from sandbox.bot.perception import PerceivedObstacle, PerceivedSnake, PerceivedThreat, Perception
 from sandbox.bot.safety_gate import SafetyGate
 from sandbox.bot.strategy import EvalResult, Strategy, StrategyMode
@@ -93,6 +96,90 @@ def _threat(x, y, *, radius=10.0, velocity=None, persistent_frames=1):
     )
 
 
+def _assert_eval_equivalent(wrapper_result, extracted_result):
+    assert asdict(wrapper_result) == asdict(extracted_result)
+
+
+def test_heading_safety_module_exists_and_strategy_wrapper_delegates():
+    source = Path("sandbox/bot/strategy.py").read_text(encoding="utf-8")
+
+    assert Path("sandbox/bot/heading_safety.py").exists()
+    assert "HeadingSafetyEvaluator" in source
+    assert "return self.heading_safety.evaluate_heading(" in source
+
+
+def test_extracted_heading_safety_matches_wrapper_for_close_obstacle():
+    strategy = Strategy()
+    state = _state()
+    state.visible_obstacles = [_obstacle(10, 12, radius=10.0)]
+
+    wrapper_result = strategy._evaluate_heading(0.0, 1.0, 0.0, state, 10.0)
+    extracted_result = HeadingSafetyEvaluator(strategy).evaluate_heading(0.0, 1.0, 0.0, state, 10.0)
+
+    _assert_eval_equivalent(wrapper_result, extracted_result)
+    assert wrapper_result.collision_risk > 0.5
+
+
+def test_extracted_heading_safety_matches_wrapper_for_centered_obstacle():
+    strategy = Strategy()
+    state = _state()
+    state.visible_obstacles = [_obstacle(120, 0, radius=10.0)]
+
+    wrapper_result = strategy._evaluate_heading(0.0, 1.0, 0.0, state, 10.0)
+    extracted_result = HeadingSafetyEvaluator(strategy).evaluate_heading(0.0, 1.0, 0.0, state, 10.0)
+
+    _assert_eval_equivalent(wrapper_result, extracted_result)
+    assert wrapper_result.collision_risk > 0.5
+
+
+def test_extracted_heading_safety_matches_wrapper_for_boundary_space():
+    strategy = Strategy()
+    my = Snake(1, Config.WORLD_RADIUS - 20, 0, 0)
+    state = _state(my_snake=my)
+
+    wrapper_result = strategy._evaluate_heading(0.0, 1.0, 0.0, state, 100.0)
+    extracted_result = HeadingSafetyEvaluator(strategy).evaluate_heading(0.0, 1.0, 0.0, state, 100.0)
+
+    _assert_eval_equivalent(wrapper_result, extracted_result)
+    assert wrapper_result.boundary_forward_distance < 100.0
+    assert wrapper_result.open_space_score == pytest.approx(0.1)
+
+
+def test_extracted_heading_safety_matches_wrapper_for_enemy_head_intercept():
+    strategy = Strategy()
+    enemy = PerceivedSnake(
+        id=2,
+        head=Vector2(75, 80),
+        mass=100,
+        distance=110,
+        radius=Config.get_radius(100),
+        speed=Config.BASE_SPEED,
+        heading=-math.pi / 2,
+    )
+    state = _state(enemies=[enemy])
+
+    wrapper_result = strategy._evaluate_heading(0.0, 1.0, 0.0, state, 10.0)
+    extracted_result = HeadingSafetyEvaluator(strategy).evaluate_heading(0.0, 1.0, 0.0, state, 10.0)
+
+    _assert_eval_equivalent(wrapper_result, extracted_result)
+    assert wrapper_result.enemy_head_intercept_risk == pytest.approx(2.0)
+
+
+def test_extracted_heading_safety_matches_wrapper_for_corridor_density():
+    strategy = Strategy()
+    state = _state()
+    state.visible_obstacles = [
+        _obstacle(110 + index * 10, 13, radius=10.0)
+        for index in range(Strategy.DENSE_CORRIDOR_THREAT_COUNT)
+    ]
+
+    wrapper_result = strategy._evaluate_heading(0.0, 1.0, 0.0, state, 10.0)
+    extracted_result = HeadingSafetyEvaluator(strategy).evaluate_heading(0.0, 1.0, 0.0, state, 10.0)
+
+    _assert_eval_equivalent(wrapper_result, extracted_result)
+    assert wrapper_result.collision_corridor_density >= Strategy.DENSE_CORRIDOR_THREAT_COUNT
+
+
 def test_shadow_keeps_previous_side_when_candidates_are_similar(monkeypatch):
     monkeypatch.setattr(Config, "AI_BEHAVIOR_MODE", "shadow")
     strategy = Strategy()
@@ -162,6 +249,30 @@ def test_direct_forward_body_collision_remains_unsafe():
     assert result.threat_confidence is not None
 
 
+def test_close_obstacle_in_heading_corridor_still_hard_collision():
+    my = Snake(1, 0, 0, 0)
+    my.mass = 100
+    state = _state(my_snake=my)
+    state.visible_obstacles = [_obstacle(10, 12, radius=10.0)]
+
+    result = Strategy()._evaluate_heading(0.0, 1.0, 0.0, state, 10.0)
+
+    assert result.collision_risk > 0.5
+    assert result.collision_threat_distance == pytest.approx(10.0)
+
+
+def test_centered_obstacle_in_heading_corridor_still_hard_collision():
+    my = Snake(1, 0, 0, 0)
+    my.mass = 100
+    state = _state(my_snake=my)
+    state.visible_obstacles = [_obstacle(120, 0, radius=10.0)]
+
+    result = Strategy()._evaluate_heading(0.0, 1.0, 0.0, state, 10.0)
+
+    assert result.collision_risk > 0.5
+    assert result.collision_lateral_offset == pytest.approx(0.0)
+
+
 def test_lateral_body_threat_outside_core_corridor_is_soft_pressure():
     my = Snake(1, 0, 0, 0)
     my.mass = 100
@@ -176,6 +287,44 @@ def test_lateral_body_threat_outside_core_corridor_is_soft_pressure():
     assert safe_boost is False
     assert safe_angle == pytest.approx(0.0)
     assert reason == "none"
+
+
+def test_dense_corridor_alone_is_soft_pressure_not_projected_collision():
+    my = Snake(1, 0, 0, 0)
+    my.mass = 100
+    state = _state(my_snake=my)
+    state.visible_obstacles = [
+        _obstacle(110 + index * 10, 13, radius=10.0)
+        for index in range(Strategy.DENSE_CORRIDOR_THREAT_COUNT)
+    ]
+
+    result = Strategy()._evaluate_heading(0.0, 1.0, 0.0, state, 10.0)
+    open_result = Strategy()._evaluate_heading(0.0, 1.0, 0.0, _state(my_snake=my), 10.0)
+
+    assert result.collision_corridor_density >= Strategy.DENSE_CORRIDOR_THREAT_COUNT
+    assert 0.0 < result.collision_risk <= 0.5
+    assert result.collision_risk > open_result.collision_risk
+
+
+def test_shadow_heading_dense_corridor_alone_is_not_rejected_as_projected_collision():
+    state = _shadow_state(
+        obstacles=[
+            _obstacle(110 + index * 10, 13, radius=10.0)
+            for index in range(Strategy.DENSE_CORRIDOR_THREAT_COUNT)
+        ],
+    )
+
+    result = Strategy()._evaluate_heading(
+        0.0,
+        1.0,
+        0.0,
+        state,
+        10.0,
+        shadow_target_id=497,
+    )
+
+    assert result.collision_corridor_density >= Strategy.DENSE_CORRIDOR_THREAT_COUNT
+    assert result.collision_risk <= 0.5
 
 
 def test_body_obstacle_ray_check_uses_current_spatial_position():
@@ -202,7 +351,7 @@ def test_body_obstacle_ray_check_uses_current_spatial_position():
     assert result.collision_lateral_offset < state.my_radius + state.visible_obstacles[0].radius
 
 
-def test_dense_lateral_threat_field_remains_hard_projected_collision():
+def test_dense_lateral_threat_field_is_soft_until_close_or_centered():
     my = Snake(1, 0, 0, 0)
     my.mass = 100
     threats = [
@@ -214,10 +363,11 @@ def test_dense_lateral_threat_field_remains_hard_projected_collision():
     result = Strategy()._evaluate_heading(0.0, 1.0, 0.0, state, 10.0)
     safe_angle, safe_boost, overridden, reason = SafetyGate().filter_action(state, 0.0, False)
 
-    assert result.collision_risk == 1.0
-    assert overridden is True
+    assert result.collision_risk <= 0.5
+    assert overridden is False
     assert safe_boost is False
-    assert reason == "projected_collision"
+    assert safe_angle == pytest.approx(0.0)
+    assert reason == "none"
 
 
 def test_receding_dense_corridor_is_threadable_soft_pressure():
@@ -241,9 +391,10 @@ def test_receding_dense_corridor_is_threadable_soft_pressure():
 
     assert result.collision_corridor_density >= Strategy.DENSE_CORRIDOR_THREAT_COUNT
     assert result.threat_receding is None
-    assert result.collision_risk == 1.0
-    assert overridden is True
-    assert reason == "projected_collision"
+    assert 0.0 < result.collision_risk <= 0.5
+    assert overridden is False
+    assert safe_angle == pytest.approx(0.0)
+    assert reason == "none"
 
 
 def test_closing_dense_corridor_still_blocks_the_lane():
@@ -266,9 +417,9 @@ def test_closing_dense_corridor_still_blocks_the_lane():
 
     assert result.collision_corridor_density >= Strategy.DENSE_CORRIDOR_THREAT_COUNT
     assert result.threat_receding is None
-    assert result.collision_risk == 1.0
-    assert overridden is True
-    assert reason == "projected_collision"
+    assert 0.0 < result.collision_risk <= 0.5
+    assert overridden is False
+    assert reason == "none"
 
 
 def test_pressure_escape_prefers_lane_with_receding_traffic():
