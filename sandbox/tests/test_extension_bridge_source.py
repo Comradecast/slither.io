@@ -230,6 +230,34 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
             "shadow_abort_active": True,
             "shadow_abort_reason": "projected_chain_negative_body_clearance",
             "shadow_abort_cooldown_remaining": 30,
+            "unified_scorer_selected_heading": 1.5,
+            "unified_scorer_selected_score": 400.0,
+            "unified_scorer_current_score": 200.0,
+            "unified_scorer_requested_score": 100.0,
+            "unified_scorer_final_score": 150.0,
+            "unified_scorer_agrees_with_final": False,
+            "unified_scorer_best_reason": "negative_body_clearance",
+            "unified_scorer_top_candidates": [
+                {
+                    "heading": 1.5,
+                    "total_score": 400.0,
+                    "body_clearance_score": 0.2,
+                    "head_clearance_score": 0.1,
+                    "projected_collision_score": 0.0,
+                    "open_space_score": 1.0,
+                    "boundary_score": 1.0,
+                    "turn_cost_penalty": 0.2,
+                    "collision_chain_penalty": 16.0,
+                    "nearest_body_clearance": 36.0,
+                    "nearest_head_clearance": 18.0,
+                    "collision_risk": 0.0,
+                    "enemy_head_intercept_risk": 0.0,
+                    "reason": None,
+                },
+                {"heading": 1.0, "total_score": 350.0},
+                {"heading": 2.0, "total_score": 300.0},
+                {"heading": 3.0, "total_score": 250.0},
+            ],
             "requested_heading_quality": {"collision_risk": 1.0},
             "final_heading_quality": {"collision_risk": 0.0},
             "safetygate_fallback_quality": {"materially_safer": False},
@@ -246,6 +274,16 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["shadow_abort_active"] is True
     assert record["shadow_abort_reason"] == "projected_chain_negative_body_clearance"
     assert record["shadow_abort_cooldown_remaining"] == 30
+    assert record["unified_scorer_selected_heading"] == 1.5
+    assert record["unified_scorer_selected_score"] == 400.0
+    assert record["unified_scorer_current_score"] == 200.0
+    assert record["unified_scorer_requested_score"] == 100.0
+    assert record["unified_scorer_final_score"] == 150.0
+    assert record["unified_scorer_agrees_with_final"] is False
+    assert record["unified_scorer_best_reason"] == "negative_body_clearance"
+    assert len(record["unified_scorer_top_candidates"]) == 3
+    assert record["unified_scorer_top_candidates"][0]["heading"] == 1.5
+    assert record["unified_scorer_top_candidates"][0]["nearest_body_clearance"] == 36.0
 
 
 def test_compact_record_flattens_safety_gate_fields_from_nested_quality_fallbacks():
@@ -290,3 +328,11 @@ def test_compact_record_missing_quality_objects_keeps_flattened_keys_null():
     assert record["shadow_abort_active"] is None
     assert record["shadow_abort_reason"] is None
     assert record["shadow_abort_cooldown_remaining"] is None
+    assert record["unified_scorer_selected_heading"] is None
+    assert record["unified_scorer_selected_score"] is None
+    assert record["unified_scorer_current_score"] is None
+    assert record["unified_scorer_requested_score"] is None
+    assert record["unified_scorer_final_score"] is None
+    assert record["unified_scorer_agrees_with_final"] is None
+    assert record["unified_scorer_best_reason"] is None
+    assert record["unified_scorer_top_candidates"] == []

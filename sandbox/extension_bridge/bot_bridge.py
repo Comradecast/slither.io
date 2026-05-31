@@ -328,6 +328,32 @@ def _compact_fallback_quality(quality: object) -> dict[str, object] | None:
     }
 
 
+def _compact_unified_candidates(candidates: object) -> list[dict[str, object]]:
+    if not isinstance(candidates, list):
+        return []
+    compact_candidates = []
+    for candidate in candidates[:3]:
+        if not isinstance(candidate, dict):
+            continue
+        compact_candidates.append({
+            "heading": candidate.get("heading"),
+            "total_score": candidate.get("total_score"),
+            "body_clearance_score": candidate.get("body_clearance_score"),
+            "head_clearance_score": candidate.get("head_clearance_score"),
+            "projected_collision_score": candidate.get("projected_collision_score"),
+            "open_space_score": candidate.get("open_space_score"),
+            "boundary_score": candidate.get("boundary_score"),
+            "turn_cost_penalty": candidate.get("turn_cost_penalty"),
+            "collision_chain_penalty": candidate.get("collision_chain_penalty"),
+            "nearest_body_clearance": candidate.get("nearest_body_clearance"),
+            "nearest_head_clearance": candidate.get("nearest_head_clearance"),
+            "collision_risk": candidate.get("collision_risk"),
+            "enemy_head_intercept_risk": candidate.get("enemy_head_intercept_risk"),
+            "reason": candidate.get("reason"),
+        })
+    return compact_candidates
+
+
 def _dict_get(value: object, key: str) -> object | None:
     return value.get(key) if isinstance(value, dict) else None
 
@@ -407,6 +433,16 @@ def _build_compact_record(
         "shadow_abort_active": decision.get("shadow_abort_active") if isinstance(decision, dict) else None,
         "shadow_abort_reason": decision.get("shadow_abort_reason") if isinstance(decision, dict) else None,
         "shadow_abort_cooldown_remaining": decision.get("shadow_abort_cooldown_remaining") if isinstance(decision, dict) else None,
+        "unified_scorer_selected_heading": decision.get("unified_scorer_selected_heading") if isinstance(decision, dict) else None,
+        "unified_scorer_selected_score": decision.get("unified_scorer_selected_score") if isinstance(decision, dict) else None,
+        "unified_scorer_current_score": decision.get("unified_scorer_current_score") if isinstance(decision, dict) else None,
+        "unified_scorer_requested_score": decision.get("unified_scorer_requested_score") if isinstance(decision, dict) else None,
+        "unified_scorer_final_score": decision.get("unified_scorer_final_score") if isinstance(decision, dict) else None,
+        "unified_scorer_agrees_with_final": decision.get("unified_scorer_agrees_with_final") if isinstance(decision, dict) else None,
+        "unified_scorer_best_reason": decision.get("unified_scorer_best_reason") if isinstance(decision, dict) else None,
+        "unified_scorer_top_candidates": _compact_unified_candidates(
+            decision.get("unified_scorer_top_candidates") if isinstance(decision, dict) else None
+        ),
         "dominant_body_snake_id": decision.get("dominant_body_snake_id") if isinstance(decision, dict) else None,
         "gap_width_best": decision.get("gap_width_best") if isinstance(decision, dict) else None,
         "gap_width_delta_5": decision.get("gap_width_delta_5") if isinstance(decision, dict) else None,

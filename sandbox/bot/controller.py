@@ -7,6 +7,7 @@ from sandbox.bot.perception import Perception
 from sandbox.bot.safety_gate import SafetyGate
 from sandbox.bot.steering import Steering
 from sandbox.bot.strategy import Strategy, StrategyMode, StrategyResult
+from sandbox.bot.unified_heading_scorer import HeadingScore, UnifiedHeadingScorer
 from sandbox.config import Config
 from sandbox.logging_.game_logger import GameLogger
 from sandbox.logging_.metrics import MetricsTracker
@@ -51,6 +52,7 @@ class BotController:
         self.strategy = Strategy()
         self.steering = Steering()
         self.safety_gate = SafetyGate()
+        self.unified_heading_scorer = UnifiedHeadingScorer()
         self.last_decision: dict | None = None
         self._escape_boost_frames = 0
         self._escape_boost_cooldown = 0
@@ -118,6 +120,13 @@ class BotController:
         gate_telemetry["shadow_abort_cooldown_remaining"] = (
             self._shadow_abort_cooldown_remaining
         )
+        scorer_telemetry = self._unified_scorer_telemetry(
+            perception_state,
+            requested_heading=steering_result.heading,
+            final_heading=action.target_angle,
+            projected_collision_chain_length=self._projected_collision_chain_length,
+            tactical_collision_chain_length=self._tactical_collision_chain_length,
+        )
         self.last_decision = {
             "strategy_mode": strategy_result.mode.value,
             "defensive_reason": strategy_result.defensive_reason,
@@ -145,6 +154,7 @@ class BotController:
             "reacquired_threat_count": perception_state.reacquired_threat_count,
         }
         self.last_decision.update(gate_telemetry)
+        self.last_decision.update(scorer_telemetry)
 
         if self.logger:
             nearest_food_dist = perception_state.visible_food[0].distance if perception_state.visible_food else None
@@ -354,3 +364,65 @@ class BotController:
             return "projected_chain_final_risk"
 
         return None
+
+    @staticmethod
+    def _compact_heading_score(score: HeadingScore) -> dict[str, object]:
+        return {
+            "heading": score.heading,
+            "total_score": score.total_score,
+            "body_clearance_score": score.body_clearance_score,
+            "head_clearance_score": score.head_clearance_score,
+            "projected_collision_score": score.projected_collision_score,
+            "open_space_score": score.open_space_score,
+            "boundary_score": score.boundary_score,
+            "turn_cost_penalty": score.turn_cost_penalty,
+            "collision_chain_penalty": score.collision_chain_penalty,
+            "nearest_body_clearance": score.nearest_body_clearance,
+            "nearest_head_clearance": score.nearest_head_clearance,
+            "collision_risk": score.collision_risk,
+            "enemy_head_intercept_risk": score.enemy_head_intercept_risk,
+            "reason": score.reason,
+        }
+
+    def _unified_scorer_telemetry(
+        self,
+        perception_state,
+        *,
+        requested_heading: float,
+        final_heading: float,
+        projected_collision_chain_length: int,
+        tactical_collision_chain_length: int,
+    ) -> dict[str, object]:
+        choice = self.unified_heading_scorer.choose(
+            perception_state,
+            current_heading=perception_state.my_angle,
+            requested_heading=requested_heading,
+            final_heading=final_heading,
+            projected_collision_chain_length=projected_collision_chain_length,
+            tactical_collision_chain_length=tactical_collision_chain_length,
+        )
+        agrees_with_final = (
+            abs(
+                (
+                    choice.selected_heading
+                    - final_heading
+                    + math.pi
+                )
+                % (2 * math.pi)
+                - math.pi
+            )
+            <= math.radians(5.0)
+        )
+        return {
+            "unified_scorer_selected_heading": choice.selected_heading,
+            "unified_scorer_selected_score": choice.selected_score,
+            "unified_scorer_current_score": choice.current_heading_score.total_score,
+            "unified_scorer_requested_score": choice.requested_heading_score.total_score,
+            "unified_scorer_final_score": choice.final_heading_score.total_score,
+            "unified_scorer_agrees_with_final": agrees_with_final,
+            "unified_scorer_best_reason": choice.best_heading_score.reason,
+            "unified_scorer_top_candidates": [
+                self._compact_heading_score(score)
+                for score in choice.top_candidates
+            ],
+        }
