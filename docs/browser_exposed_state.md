@@ -875,6 +875,8 @@ visible_food_count
 > v0.31.1-unified-scorer-emergency-control: Compact recording also includes emergency scorer override telemetry: `unified_scorer_override_active`, `unified_scorer_override_reason`, `unified_scorer_score_delta`, `unified_scorer_original_final_heading`, `unified_scorer_applied_heading`, and `unified_scorer_override_frames_count`. The scorer can override heading only during collision-pressure emergencies when its score beats the SafetyGate final heading by more than 50 points; boost policy remains unchanged.
 >
 > v0.31.2-candidate-trajectory-clearance: Compact recording adds scorer diversity and projected-clearance diagnostics: `unified_scorer_candidate_count`, `unified_scorer_heading_span`, `unified_scorer_top_heading_span`, `unified_scorer_unique_top_headings`, `unified_scorer_score_spread`, `unified_scorer_clearance_score_spread`, and `unified_scorer_turn_cost_spread`. Top candidates also include minimum projected body/head clearance and `trajectory_clearance_score`.
+>
+> v0.31.3-negative-clearance-margin: Compact recording adds negative-clearance lower-margin diagnostics: `unified_scorer_negative_clearance_override_active`, `unified_scorer_projected_body_clearance_improvement`, `unified_scorer_negative_clearance_score_margin`, and `unified_scorer_min_projected_clearance_improvement`. The generic scorer override margin remains 50 points; the lower margin only applies when projected body clearance improves.
 
 ---
 

@@ -243,6 +243,10 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
             "unified_scorer_original_final_heading": 0.5,
             "unified_scorer_applied_heading": 1.5,
             "unified_scorer_override_frames_count": 4,
+            "unified_scorer_negative_clearance_override_active": True,
+            "unified_scorer_projected_body_clearance_improvement": 3.25,
+            "unified_scorer_negative_clearance_score_margin": 20.0,
+            "unified_scorer_min_projected_clearance_improvement": 1.5,
             "unified_scorer_candidate_count": 35,
             "unified_scorer_heading_span": 6.08,
             "unified_scorer_top_heading_span": 1.57,
@@ -303,6 +307,10 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["unified_scorer_original_final_heading"] == 0.5
     assert record["unified_scorer_applied_heading"] == 1.5
     assert record["unified_scorer_override_frames_count"] == 4
+    assert record["unified_scorer_negative_clearance_override_active"] is True
+    assert record["unified_scorer_projected_body_clearance_improvement"] == 3.25
+    assert record["unified_scorer_negative_clearance_score_margin"] == 20.0
+    assert record["unified_scorer_min_projected_clearance_improvement"] == 1.5
     assert record["unified_scorer_candidate_count"] == 35
     assert record["unified_scorer_heading_span"] == 6.08
     assert record["unified_scorer_top_heading_span"] == 1.57
@@ -373,6 +381,10 @@ def test_compact_record_missing_quality_objects_keeps_flattened_keys_null():
     assert record["unified_scorer_original_final_heading"] is None
     assert record["unified_scorer_applied_heading"] is None
     assert record["unified_scorer_override_frames_count"] is None
+    assert record["unified_scorer_negative_clearance_override_active"] is None
+    assert record["unified_scorer_projected_body_clearance_improvement"] is None
+    assert record["unified_scorer_negative_clearance_score_margin"] is None
+    assert record["unified_scorer_min_projected_clearance_improvement"] is None
     assert record["unified_scorer_candidate_count"] is None
     assert record["unified_scorer_heading_span"] is None
     assert record["unified_scorer_top_heading_span"] is None

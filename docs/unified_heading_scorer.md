@@ -98,3 +98,27 @@ trajectory_clearance_score
 ```
 
 Emergency control scope remains unchanged. Boost policy remains unchanged. Future live validation should check that candidate count remains much larger than three, top candidates do not stay locked to a tiny heading arc, `trajectory_clearance_score` differs across candidates, and `nearest_body_clearance` improves or degrades more slowly after scorer override activates.
+
+## v0.31.3-negative-clearance-margin
+
+The generic emergency score margin remains `50.0`. Negative body-clearance recovery now has a narrower lower-margin path:
+
+```text
+nearest_body_clearance < 0
+best scorer reason == negative_body_clearance
+score_delta >= 20.0
+selected min_projected_body_clearance >= final min_projected_body_clearance + 1.5
+```
+
+This lower-margin path is not a global threshold reduction. It only applies when the selected heading is both better by score and objectively better by projected body clearance. The override reason is `negative_body_clearance_projected_improvement`.
+
+Additional telemetry:
+
+```text
+unified_scorer_negative_clearance_override_active
+unified_scorer_projected_body_clearance_improvement
+unified_scorer_negative_clearance_score_margin
+unified_scorer_min_projected_clearance_improvement
+```
+
+Normal cruising remains unchanged. Boost policy remains unchanged. This is not titan assassin behavior and not threat-corridor tuning.

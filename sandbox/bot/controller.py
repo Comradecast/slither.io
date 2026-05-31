@@ -44,6 +44,8 @@ class BotController:
     SHADOW_ABORT_RISK_THRESHOLD = 1.0
     SHADOW_ABORT_COOLDOWN_FRAMES = 30
     UNIFIED_SCORER_EMERGENCY_SCORE_MARGIN = 50.0
+    UNIFIED_SCORER_NEGATIVE_CLEARANCE_SCORE_MARGIN = 20.0
+    UNIFIED_SCORER_MIN_PROJECTED_CLEARANCE_IMPROVEMENT = 1.5
 
     def __init__(self, snake, logger: GameLogger | None = None, metrics: MetricsTracker | None = None):
         self.snake = snake
@@ -416,15 +418,31 @@ class BotController:
             tactical_collision_chain_length=tactical_collision_chain_length,
         )
         score_delta = choice.selected_score - choice.final_heading_score.total_score
+        projected_body_clearance_improvement = self._projected_body_clearance_improvement(
+            choice.best_heading_score,
+            choice.final_heading_score,
+        )
         override_reason = self._unified_scorer_emergency_reason(
             projected_collision_chain_length=projected_collision_chain_length,
             tactical_collision_chain_length=tactical_collision_chain_length,
             gate_telemetry=gate_telemetry,
             safety_gate_reason=safety_gate_reason,
         )
-        override_active = (
+        generic_override_active = (
             override_reason is not None
             and score_delta > self.UNIFIED_SCORER_EMERGENCY_SCORE_MARGIN
+        )
+        negative_clearance_override_active = self._negative_clearance_override_active(
+            gate_telemetry=gate_telemetry,
+            choice=choice,
+            score_delta=score_delta,
+            projected_body_clearance_improvement=projected_body_clearance_improvement,
+        )
+        override_active = generic_override_active or negative_clearance_override_active
+        applied_override_reason = (
+            "negative_body_clearance_projected_improvement"
+            if negative_clearance_override_active and not generic_override_active
+            else override_reason
         )
         if override_active:
             self._unified_scorer_override_frames_count += 1
@@ -463,12 +481,51 @@ class BotController:
             "unified_scorer_clearance_score_spread": choice.clearance_score_spread,
             "unified_scorer_turn_cost_spread": choice.turn_cost_spread,
             "unified_scorer_override_active": override_active,
-            "unified_scorer_override_reason": override_reason if override_active else None,
+            "unified_scorer_override_reason": applied_override_reason if override_active else None,
             "unified_scorer_score_delta": score_delta,
             "unified_scorer_original_final_heading": final_heading,
             "unified_scorer_applied_heading": applied_heading,
             "unified_scorer_override_frames_count": self._unified_scorer_override_frames_count,
+            "unified_scorer_negative_clearance_override_active": negative_clearance_override_active,
+            "unified_scorer_projected_body_clearance_improvement": projected_body_clearance_improvement,
+            "unified_scorer_negative_clearance_score_margin": self.UNIFIED_SCORER_NEGATIVE_CLEARANCE_SCORE_MARGIN,
+            "unified_scorer_min_projected_clearance_improvement": self.UNIFIED_SCORER_MIN_PROJECTED_CLEARANCE_IMPROVEMENT,
         }
+
+    @staticmethod
+    def _projected_body_clearance_improvement(
+        selected_score: HeadingScore,
+        final_score: HeadingScore,
+    ) -> float | None:
+        selected_clearance = selected_score.min_projected_body_clearance
+        final_clearance = final_score.min_projected_body_clearance
+        if not isinstance(selected_clearance, (int, float)):
+            return None
+        if not isinstance(final_clearance, (int, float)):
+            return None
+        return selected_clearance - final_clearance
+
+    def _negative_clearance_override_active(
+        self,
+        *,
+        gate_telemetry: dict[str, object],
+        choice,
+        score_delta: float,
+        projected_body_clearance_improvement: float | None,
+    ) -> bool:
+        body_clearance = gate_telemetry.get("nearest_body_clearance")
+        if not isinstance(body_clearance, (int, float)) or body_clearance >= 0.0:
+            return False
+        if choice.best_heading_score.reason != "negative_body_clearance":
+            return False
+        if score_delta < self.UNIFIED_SCORER_NEGATIVE_CLEARANCE_SCORE_MARGIN:
+            return False
+        if not isinstance(projected_body_clearance_improvement, (int, float)):
+            return False
+        return (
+            projected_body_clearance_improvement
+            >= self.UNIFIED_SCORER_MIN_PROJECTED_CLEARANCE_IMPROVEMENT
+        )
 
     def _unified_scorer_emergency_reason(
         self,

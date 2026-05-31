@@ -498,10 +498,22 @@ class _SequenceSafetyGate:
 
 
 class _FixedUnifiedScorer:
-    def __init__(self, *, selected_heading=1.0, selected_score=200.0, final_score=100.0):
+    def __init__(
+        self,
+        *,
+        selected_heading=1.0,
+        selected_score=200.0,
+        final_score=100.0,
+        selected_reason=None,
+        selected_min_body_clearance=None,
+        final_min_body_clearance=None,
+    ):
         self.selected_heading = selected_heading
         self.selected_score = selected_score
         self.final_score = final_score
+        self.selected_reason = selected_reason
+        self.selected_min_body_clearance = selected_min_body_clearance
+        self.final_min_body_clearance = final_min_body_clearance
 
     def choose(
         self,
@@ -527,7 +539,8 @@ class _FixedUnifiedScorer:
             nearest_head_clearance=None,
             collision_risk=0.0,
             enemy_head_intercept_risk=0.0,
-            reason=None,
+            min_projected_body_clearance=self.selected_min_body_clearance,
+            reason=self.selected_reason,
         )
         final = HeadingScore(
             heading=final_heading,
@@ -543,6 +556,7 @@ class _FixedUnifiedScorer:
             nearest_head_clearance=None,
             collision_risk=0.0,
             enemy_head_intercept_risk=0.0,
+            min_projected_body_clearance=self.final_min_body_clearance,
             reason=None,
         )
         current = HeadingScore(
@@ -841,6 +855,118 @@ def test_unified_scorer_does_not_override_below_score_margin():
     assert controller.last_decision["unified_scorer_score_delta"] == pytest.approx(49.0)
     assert controller.last_decision["unified_scorer_override_active"] is False
     assert action.target_angle == pytest.approx(0.0)
+
+
+def test_unified_scorer_negative_clearance_recovery_uses_lower_projected_margin():
+    controller, s = _unified_override_controller(
+        telemetry={"nearest_body_clearance": -10.0},
+        scorer=_FixedUnifiedScorer(
+            selected_heading=1.0,
+            selected_score=125.0,
+            final_score=100.0,
+            selected_reason="negative_body_clearance",
+            selected_min_body_clearance=-4.0,
+            final_min_body_clearance=-7.0,
+        ),
+    )
+
+    action = controller.update([s], [])
+
+    assert controller.last_decision["unified_scorer_override_active"] is True
+    assert controller.last_decision["unified_scorer_negative_clearance_override_active"] is True
+    assert (
+        controller.last_decision["unified_scorer_override_reason"]
+        == "negative_body_clearance_projected_improvement"
+    )
+    assert controller.last_decision["unified_scorer_score_delta"] == pytest.approx(25.0)
+    assert (
+        controller.last_decision["unified_scorer_projected_body_clearance_improvement"]
+        == pytest.approx(3.0)
+    )
+    assert action.target_angle == pytest.approx(1.0)
+
+
+def test_unified_scorer_negative_clearance_recovery_requires_projected_improvement():
+    controller, s = _unified_override_controller(
+        telemetry={"nearest_body_clearance": -10.0},
+        scorer=_FixedUnifiedScorer(
+            selected_heading=1.0,
+            selected_score=125.0,
+            final_score=100.0,
+            selected_reason="negative_body_clearance",
+            selected_min_body_clearance=-6.0,
+            final_min_body_clearance=-7.0,
+        ),
+    )
+
+    action = controller.update([s], [])
+
+    assert (
+        controller.last_decision["unified_scorer_projected_body_clearance_improvement"]
+        == pytest.approx(1.0)
+    )
+    assert controller.last_decision["unified_scorer_negative_clearance_override_active"] is False
+    assert controller.last_decision["unified_scorer_override_active"] is False
+    assert action.target_angle == pytest.approx(0.0)
+
+
+def test_unified_scorer_negative_clearance_recovery_requires_lower_score_margin():
+    controller, s = _unified_override_controller(
+        telemetry={"nearest_body_clearance": -10.0},
+        scorer=_FixedUnifiedScorer(
+            selected_heading=1.0,
+            selected_score=119.0,
+            final_score=100.0,
+            selected_reason="negative_body_clearance",
+            selected_min_body_clearance=-4.0,
+            final_min_body_clearance=-7.0,
+        ),
+    )
+
+    controller.update([s], [])
+
+    assert controller.last_decision["unified_scorer_score_delta"] == pytest.approx(19.0)
+    assert controller.last_decision["unified_scorer_negative_clearance_override_active"] is False
+    assert controller.last_decision["unified_scorer_override_active"] is False
+
+
+def test_unified_scorer_negative_clearance_recovery_requires_best_reason():
+    controller, s = _unified_override_controller(
+        telemetry={"nearest_body_clearance": -10.0},
+        scorer=_FixedUnifiedScorer(
+            selected_heading=1.0,
+            selected_score=125.0,
+            final_score=100.0,
+            selected_reason="projected_collision_risk",
+            selected_min_body_clearance=-4.0,
+            final_min_body_clearance=-7.0,
+        ),
+    )
+
+    controller.update([s], [])
+
+    assert controller.last_decision["unified_scorer_negative_clearance_override_active"] is False
+    assert controller.last_decision["unified_scorer_override_active"] is False
+
+
+def test_unified_scorer_negative_clearance_recovery_requires_projected_data():
+    controller, s = _unified_override_controller(
+        telemetry={"nearest_body_clearance": -10.0},
+        scorer=_FixedUnifiedScorer(
+            selected_heading=1.0,
+            selected_score=125.0,
+            final_score=100.0,
+            selected_reason="negative_body_clearance",
+            selected_min_body_clearance=None,
+            final_min_body_clearance=-7.0,
+        ),
+    )
+
+    controller.update([s], [])
+
+    assert controller.last_decision["unified_scorer_projected_body_clearance_improvement"] is None
+    assert controller.last_decision["unified_scorer_negative_clearance_override_active"] is False
+    assert controller.last_decision["unified_scorer_override_active"] is False
 
 
 def test_unified_scorer_override_keeps_safety_gate_boost_value():
