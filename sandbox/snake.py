@@ -13,6 +13,10 @@ class Snake:
         self.mass = Config.INITIAL_MASS
         self.alive = True
         self.boosting = False
+        self.scale: float | None = None
+        self.body_part_count: float | None = None
+        self.fractional_body: float | None = None
+        self.playing: bool | None = None
         
         # Trail history (stores Vector2)
         self.trail: deque[Vector2] = deque()

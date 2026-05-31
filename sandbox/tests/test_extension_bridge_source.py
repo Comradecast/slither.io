@@ -3,17 +3,25 @@ from pathlib import Path
 from sandbox.extension_bridge.bot_bridge import (
     activate_runtime_client,
     apply_runtime_behavior_mode,
+    enemy_snakes_from_browser_payloads,
     finalize_recording_session,
+    food_from_browser_payload,
     is_active_runtime_client,
     set_recording_enabled,
+    snake_from_browser_payload,
 )
 
 
 SOURCE = Path("sandbox/extension_bridge/bot_bridge.py")
+INJECT_SOURCE = Path("sandbox/extension_runtime/inject.js")
 
 
 def _source() -> str:
     return SOURCE.read_text(encoding="utf-8")
+
+
+def _inject_source() -> str:
+    return INJECT_SOURCE.read_text(encoding="utf-8")
 
 
 def _runtime_state(tmp_path: Path) -> dict[str, object]:
@@ -112,3 +120,96 @@ def test_death_event_finalization_is_idempotent(tmp_path):
     assert first is not None
     assert second is None
     assert state["recording_session"] is None
+
+
+def test_snake_payload_preserves_live_scale_body_facts():
+    snake = snake_from_browser_payload(
+        {
+            "id": "player-live",
+            "x": 4010.0,
+            "y": 4020.0,
+            "angle": 1.25,
+            "mass": 42.0,
+            "sc": 1.75,
+            "sct": 64,
+            "fam": 0.5,
+            "playing": True,
+            "trail": [{"x": 4000.0, "y": 4000.0}],
+        },
+        map_radius=4000.0,
+        default_id=1,
+        is_player=True,
+    )
+
+    assert snake.scale == 1.75
+    assert snake.body_part_count == 64.0
+    assert snake.fractional_body == 0.5
+    assert snake.playing is True
+    assert snake.mass == 42.0
+    assert len(snake.segments) == 1
+
+
+def test_missing_live_scale_body_facts_are_safe():
+    snake = snake_from_browser_payload(
+        {"id": "enemy", "x": 10.0, "y": 20.0},
+        map_radius=0.0,
+        default_id=2,
+    )
+
+    assert snake.scale is None
+    assert snake.body_part_count is None
+    assert snake.fractional_body is None
+    assert snake.playing is None
+
+
+def test_dead_enemies_are_filtered_after_preserving_live_facts():
+    enemies = enemy_snakes_from_browser_payloads(
+        [
+            {"id": "alive", "x": 10.0, "y": 0.0, "sc": 1.2, "sct": 25, "fam": 0.1},
+            {"id": "dead", "x": 20.0, "y": 0.0, "sc": 2.2, "dead": True},
+        ],
+        map_radius=0.0,
+    )
+
+    assert len(enemies) == 1
+    assert enemies[0].scale == 1.2
+    assert enemies[0].body_part_count == 25.0
+    assert enemies[0].fractional_body == 0.1
+
+
+def test_prey_motion_fields_are_preserved_on_food_item():
+    food = food_from_browser_payload(
+        {
+            "x": 4100.0,
+            "y": 4200.0,
+            "value": 7.0,
+            "ang": 0.5,
+            "wang": 0.75,
+            "speed": 6.5,
+            "source_type": "prey",
+            "is_prey": True,
+        },
+        map_radius=4000.0,
+    )
+
+    assert food.x == 100.0
+    assert food.y == 200.0
+    assert food.value == 7.0
+    assert food.source_type == "prey"
+    assert food.is_prey is True
+    assert food.angle == 0.5
+    assert food.wanted_heading == 0.75
+    assert food.speed == 6.5
+
+
+def test_injected_payload_captures_live_facts_and_excludes_player_from_enemies():
+    source = _inject_source()
+
+    assert "sc: finiteNumberOrNull(window.slither.sc)" in source
+    assert "sct: finiteNumberOrNull(window.slither.sct)" in source
+    assert "fam: finiteNumberOrNull(window.slither.fam)" in source
+    assert "playing: typeof window.playing === 'boolean' ? window.playing : null" in source
+    assert "sc: finiteNumberOrNull(s.sc)" in source
+    assert "sct: finiteNumberOrNull(s.sct)" in source
+    assert "fam: finiteNumberOrNull(s.fam)" in source
+    assert "if (!s || s === window.slither) continue;" in source

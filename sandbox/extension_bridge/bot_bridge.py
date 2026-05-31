@@ -125,6 +125,108 @@ def runtime_decision_metadata(decision: dict[str, object] | None) -> dict[str, o
     return metadata
 
 
+def finite_number_or_none(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def bool_or_none(value: object) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
+def apply_browser_snake_facts(snake: Snake, snake_data: dict[str, object]) -> Snake:
+    snake.scale = finite_number_or_none(snake_data.get("sc"))
+    snake.body_part_count = finite_number_or_none(snake_data.get("sct"))
+    snake.fractional_body = finite_number_or_none(snake_data.get("fam"))
+    snake.playing = bool_or_none(snake_data.get("playing"))
+    return snake
+
+
+def snake_from_browser_payload(
+    snake_data: dict[str, object],
+    *,
+    map_radius: float,
+    default_id: int,
+    is_player: bool = False,
+) -> Snake:
+    snake_id = hash(snake_data.get("id", default_id)) % 1000000
+    snake = Snake(
+        snake_id,
+        float(snake_data["x"]) - map_radius,
+        float(snake_data["y"]) - map_radius,
+        finite_number_or_none(snake_data.get("angle")) or 0.0,
+    )
+    snake.wang = finite_number_or_none(snake_data.get("wang"))
+    if snake.wang is None:
+        snake.wang = snake.angle
+    snake.mass = finite_number_or_none(snake_data.get("mass")) or 10.0
+    snake.radius = Config.BASE_RADIUS + (snake.mass * 0.05)
+    snake.is_dead = bool(snake_data.get("dead", False))
+    if snake.is_dead:
+        snake.alive = False
+    apply_browser_snake_facts(snake, snake_data)
+    if not is_player and "playing" not in snake_data:
+        snake.playing = None
+
+    trail_data = snake_data.get("trail", [])
+    if isinstance(trail_data, list):
+        trail = []
+        for point in trail_data:
+            if not isinstance(point, dict):
+                continue
+            x = finite_number_or_none(point.get("x"))
+            y = finite_number_or_none(point.get("y"))
+            if x is None or y is None:
+                continue
+            trail.append(Vector2(x - map_radius, y - map_radius))
+        snake.trail = deque(trail)
+        snake.segments = list(snake.trail)
+    return snake
+
+
+def food_from_browser_payload(food_data: dict[str, object], *, map_radius: float) -> FoodItem:
+    source_type = food_data.get("source_type")
+    is_prey = food_data.get("is_prey") is True
+    if source_type not in {"food", "prey"}:
+        source_type = "prey" if is_prey else "food"
+    return FoodItem(
+        float(food_data["x"]) - map_radius,
+        float(food_data["y"]) - map_radius,
+        finite_number_or_none(food_data.get("value")) or 1.0,
+        source_type=source_type,
+        is_prey=is_prey,
+        angle=finite_number_or_none(food_data.get("ang")),
+        wanted_heading=finite_number_or_none(food_data.get("wang")),
+        speed=finite_number_or_none(food_data.get("speed")),
+    )
+
+
+def enemy_snakes_from_browser_payloads(
+    snakes_data: object,
+    *,
+    map_radius: float,
+) -> list[Snake]:
+    if not isinstance(snakes_data, list):
+        return []
+    enemies: list[Snake] = []
+    for snake_data in snakes_data:
+        if not isinstance(snake_data, dict):
+            continue
+        enemy = snake_from_browser_payload(
+            snake_data,
+            map_radius=map_radius,
+            default_id=2,
+        )
+        if not enemy.is_dead:
+            enemies.append(enemy)
+    return enemies
+
+
 def session_recordings_dir(repo_root: Path) -> Path:
     return repo_root / "reports" / "session_recordings"
 
@@ -422,7 +524,7 @@ async def bot_handler(websocket, runtime_state: dict[str, object]):
             my_snake_data = data.get("my_snake")
             snakes_data = data.get("snakes", [])
             foods_data = data.get("foods", [])
-            map_radius = data.get("map_radius", 40000)
+            map_radius = finite_number_or_none(data.get("map_radius")) or 40000.0
 
             if not my_snake_data:
                 await websocket.send(json.dumps(response))
@@ -433,56 +535,27 @@ async def bot_handler(websocket, runtime_state: dict[str, object]):
             Config.AI_THREAT_VISION_RADIUS = 6500.0
             Config.BASE_RADIUS = 40.0
 
-            my_x = my_snake_data["x"] - map_radius
-            my_y = my_snake_data["y"] - map_radius
-
-            my_id = hash(my_snake_data.get("id", 1)) % 1000000
-            my_snake = Snake(my_id, my_x, my_y, my_snake_data.get("angle", 0))
-            my_snake.wang = my_snake_data.get("wang", my_snake_data.get("angle", 0))
-            my_snake.mass = my_snake_data.get("mass", 10)
-            my_snake.radius = Config.BASE_RADIUS + (my_snake.mass * 0.05)
-
-            trail_data = my_snake_data.get("trail", [])
-            my_snake.trail = deque(
-                [Vector2(pt["x"] - map_radius, pt["y"] - map_radius) for pt in trail_data]
+            my_snake = snake_from_browser_payload(
+                my_snake_data,
+                map_radius=map_radius,
+                default_id=1,
+                is_player=True,
             )
-            my_snake.segments = list(my_snake.trail)
 
             if bot_controller is None:
                 bot_controller = BotController(my_snake)
             else:
                 bot_controller.snake = my_snake
 
-            enemy_snakes = []
-            for s_data in snakes_data:
-                e_id = hash(s_data.get("id", 2)) % 1000000
-                enemy = Snake(
-                    e_id,
-                    s_data["x"] - map_radius,
-                    s_data["y"] - map_radius,
-                    s_data.get("angle", 0),
-                )
-                enemy.wang = s_data.get("wang", s_data.get("angle", 0))
-                enemy.is_dead = s_data.get("dead", False)
-                enemy.mass = s_data.get("mass", 10)
-                enemy.radius = Config.BASE_RADIUS + (enemy.mass * 0.05)
-
-                enemy_trail = s_data.get("trail", [])
-                enemy.trail = deque(
-                    [Vector2(pt["x"] - map_radius, pt["y"] - map_radius) for pt in enemy_trail]
-                )
-                enemy.segments = list(enemy.trail)
-
-                if not enemy.is_dead:
-                    enemy_snakes.append(enemy)
+            enemy_snakes = enemy_snakes_from_browser_payloads(
+                snakes_data,
+                map_radius=map_radius,
+            )
 
             foods = [
-                FoodItem(
-                    f_data["x"] - map_radius,
-                    f_data["y"] - map_radius,
-                    f_data.get("value", 1),
-                )
+                food_from_browser_payload(f_data, map_radius=map_radius)
                 for f_data in foods_data
+                if isinstance(f_data, dict)
             ]
 
             decision = None

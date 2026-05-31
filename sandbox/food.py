@@ -5,10 +5,26 @@ from sandbox.config import Config
 from sandbox.vector import Vector2
 
 class FoodItem:
-    def __init__(self, x: float, y: float, value: float):
+    def __init__(
+        self,
+        x: float,
+        y: float,
+        value: float,
+        *,
+        source_type: str = "food",
+        is_prey: bool = False,
+        angle: float | None = None,
+        wanted_heading: float | None = None,
+        speed: float | None = None,
+    ):
         self.pos = Vector2(x, y)
         self.value = value
         self.radius = Config.NATURAL_FOOD_RADIUS
+        self.source_type = source_type
+        self.is_prey = is_prey
+        self.angle = angle
+        self.wanted_heading = wanted_heading
+        self.speed = speed
 
     @property
     def x(self) -> float:

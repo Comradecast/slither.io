@@ -55,6 +55,10 @@
         }
     }
 
+    function finiteNumberOrNull(value) {
+        return Number.isFinite(value) ? value : null;
+    }
+
     // ==========================================
     // 1. Unlocked Zoom (oef Hook)
     // ==========================================
@@ -749,6 +753,10 @@
                 angle: window.slither.ang,
                 wang: window.slither.wang,
                 speed: window.slither.sp,
+                sc: finiteNumberOrNull(window.slither.sc),
+                sct: finiteNumberOrNull(window.slither.sct),
+                fam: finiteNumberOrNull(window.slither.fam),
+                playing: typeof window.playing === 'boolean' ? window.playing : null,
                 control_x: window.xm,
                 control_y: window.ym,
                 control_heading: Math.atan2(window.ym || 0, window.xm || 0),
@@ -777,6 +785,9 @@
                     angle: s.ang,
                     wang: s.wang,
                     speed: s.sp,
+                    sc: finiteNumberOrNull(s.sc),
+                    sct: finiteNumberOrNull(s.sct),
+                    fam: finiteNumberOrNull(s.fam),
                     mass: s.sct ? s.sct * 15 : 15,
                     dead: s.dead,
                     trail: s.pts ? s.pts.map(p => ({x: p.xx, y: p.yy})) : []
@@ -788,7 +799,7 @@
         if (window.foods) {
             for(let i=0; i<window.foods_c; i++) {
                 let f = window.foods[i];
-                if (f) state.foods.push({x: f.xx, y: f.yy, value: f.sz});
+                if (f) state.foods.push({x: f.xx, y: f.yy, value: f.sz, source_type: 'food'});
             }
         }
 
@@ -796,7 +807,16 @@
             for(let i=0; i<window.preys.length; i++) {
                 let p = window.preys[i];
                 if (p) {
-                    state.foods.push({x: p.xx, y: p.yy, value: p.sz || 5, is_prey: true});
+                    state.foods.push({
+                        x: p.xx,
+                        y: p.yy,
+                        value: p.sz || 5,
+                        ang: finiteNumberOrNull(p.ang),
+                        wang: finiteNumberOrNull(p.wang),
+                        speed: finiteNumberOrNull(p.sp),
+                        source_type: 'prey',
+                        is_prey: true
+                    });
                 }
             }
         }

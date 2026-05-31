@@ -70,6 +70,10 @@ Current fields emitted by `inject.js`:
 | `angle` | Current heading from `window.slither.ang`. |
 | `wang` | Wanted heading from `window.slither.wang`. |
 | `speed` | Current browser speed from `window.slither.sp`. |
+| `sc` | Raw browser snake scale, when numeric. |
+| `sct` | Raw browser body/segment count, when numeric. |
+| `fam` | Raw browser fractional body progress, when numeric. |
+| `playing` | Raw `window.playing` boolean, when available. |
 | `control_x`, `control_y` | Current browser input vector from `window.xm` / `window.ym`. |
 | `control_heading` | Derived input heading from `atan2(window.ym, window.xm)`. |
 | `inferred_boosting` | Boolean inferred from speed greater than `6.5`. |
@@ -87,6 +91,9 @@ Current enemy snake fields emitted by `inject.js`:
 | `angle` | Current enemy heading. |
 | `wang` | Enemy wanted heading. |
 | `speed` | Enemy speed. |
+| `sc` | Raw browser snake scale, when numeric. |
+| `sct` | Raw browser body/segment count, when numeric. |
+| `fam` | Raw browser fractional body progress, when numeric. |
 | `mass` | Enemy mass estimate from `sct * 15`, otherwise `15`. |
 | `dead` | Browser dead flag. |
 | `trail` | Enemy body points from `s.pts`, each with `x` and `y`. |
@@ -99,7 +106,11 @@ Current food fields emitted by `inject.js`:
 | --- | --- |
 | `x`, `y` | Raw food/prey position. |
 | `value` | Food size or prey value. |
+| `source_type` | `food` or `prey`. |
 | `is_prey` | Optional boolean for entries sourced from `window.preys`. |
+| `ang` | Optional prey heading, when numeric. |
+| `wang` | Optional prey wanted heading, when numeric. |
+| `speed` | Optional prey speed from `p.sp`, when numeric. |
 
 ### `control`
 
@@ -121,6 +132,8 @@ Current control fields emitted by `inject.js`:
 * Coordinates are shifted by subtracting `map_radius`.
 * Dead enemy snakes are filtered out.
 * Trail points become `Vector2` body segments.
+* Raw live scale/body facts are preserved on `Snake` as `scale`, `body_part_count`, `fractional_body`, and `playing`.
+* Food/prey source and motion facts are preserved on `FoodItem` as `source_type`, `is_prey`, `angle`, `wanted_heading`, and `speed`.
 
 Live bridge overrides currently set:
 
@@ -132,6 +145,8 @@ Config.BASE_RADIUS = 40.0
 ```
 
 Implementation note: `AI_THREAT_VISION_RADIUS` is not declared in `sandbox/config.py`; it is dynamically attached during live bridge execution.
+
+Implementation note: `sc`, `sct`, `fam`, `playing`, and prey motion fields are captured as raw live facts first. Using them to change collision envelopes, clearance risk, strategy selection, or SafetyGate behavior belongs in a later telemetry/risk-scoring pass.
 
 ## 1.3 Actual Python-to-Browser Command
 
@@ -656,7 +671,7 @@ A good stable frame shape would look conceptually like:
 
 The exact field names may differ in our current implementation, but this is the conceptual contract.
 
-> Repo validation: The exact field names do differ. The actual browser-to-Python payload emitted by `sandbox/extension_runtime/inject.js` uses `my_snake`, `snakes`, `foods`, `map_radius`, and `control`, not `frame_id`, `player`, `visible_food`, `visible_snakes`, or `view`. Player data includes `id`, `x`, `y`, `angle`, `wang`, `speed`, `control_x`, `control_y`, `control_heading`, `inferred_boosting`, `mass`, and `trail`. Enemy snake data includes `id`, `x`, `y`, `angle`, `wang`, `speed`, `mass`, `dead`, and `trail`. Food data includes `x`, `y`, `value`, and optional `is_prey`.
+> Repo validation: The exact field names do differ. The actual browser-to-Python payload emitted by `sandbox/extension_runtime/inject.js` uses `my_snake`, `snakes`, `foods`, `map_radius`, and `control`, not `frame_id`, `player`, `visible_food`, `visible_snakes`, or `view`. Player data includes `id`, `x`, `y`, `angle`, `wang`, `speed`, `sc`, `sct`, `fam`, `playing`, `control_x`, `control_y`, `control_heading`, `inferred_boosting`, `mass`, and `trail`. Enemy snake data includes `id`, `x`, `y`, `angle`, `wang`, `speed`, `sc`, `sct`, `fam`, `mass`, `dead`, and `trail`. Food data includes `x`, `y`, `value`, `source_type`, optional `is_prey`, and optional prey motion fields `ang`, `wang`, and `speed`.
 
 ---
 
