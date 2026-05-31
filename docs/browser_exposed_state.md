@@ -869,6 +869,8 @@ visible_food_count
 > Repo validation: The live command returned to the browser is currently `target_x`, `target_y`, `boost`, and `decision`. The injected script applies this by setting `window.xm`, `window.ym`, and `window.setAcceleration()`. `BotController.last_decision` records strategy mode/reason, requested/final heading and boost, safety gate result, active/closing/persistent/recent/reacquired threat counts, visible food/snake counts, Phase B heading-quality telemetry, clearances, fallback material-safety, and projected/tactical collision chain lengths.
 >
 > Implementation note: Compact recording flattens `nearest_head_clearance`, `requested_heading_risk`, `final_heading_risk`, `fallback_materially_safer`, and `tactical_collision_chain_length` as top-level JSONL keys for live recording analysis. This is telemetry plumbing only; it does not change strategy behavior or implement titan assassin behavior.
+>
+> v0.30.0-live-safetygate-shadow-abort: A live death recording showed sustained `shadow_target` while SafetyGate repeatedly reported `projected_collision`, negative clearance, and high final heading risk. Controller now aborts `shadow_target` into recovery when `projected_collision_chain_length >= 12` and any of `nearest_body_clearance < 0`, `nearest_head_clearance < 0`, or `final_heading_risk >= 1.0` is true. The abort adds a short cooldown and records `shadow_abort_active`, `shadow_abort_reason`, and `shadow_abort_cooldown_remaining` for compact live recordings. This is a live-telemetry safety patch, not titan assassin behavior, hunting/intercept geometry, food scoring, boost policy, or threat-corridor tuning.
 
 ---
 

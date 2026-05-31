@@ -455,9 +455,24 @@ class _FixedStrategy:
         )
 
 
+class _FixedShadowStrategy:
+    def decide(self, perception_state):
+        return StrategyResult(
+            mode=StrategyMode.SHADOW_TARGET,
+            target_pos=Vector2(100, 0),
+            defensive_reason="Shadow target",
+            shadow_target_id=2,
+            shadow_distance_error=25.0,
+            shadow_target_heading=0.0,
+            shadow_target_boosting=False,
+            shadow_requested_boost=False,
+        )
+
+
 class _SequenceSafetyGate:
-    def __init__(self, reasons):
+    def __init__(self, reasons, telemetry=None):
         self.reasons = list(reasons)
+        self.telemetry = telemetry or {}
         self.last_telemetry = {}
 
     def filter_action(self, perception_state, requested_angle, requested_boost, **kwargs):
@@ -476,6 +491,7 @@ class _SequenceSafetyGate:
             "final_heading_risk": 0.2,
             "fallback_materially_safer": overridden if overridden else None,
         }
+        self.last_telemetry.update(self.telemetry)
         return requested_angle, False, overridden, reason
 
 
@@ -520,6 +536,115 @@ def test_tactical_collision_chain_increments_and_resets():
     controller.update([s], [])
     assert controller.last_decision["tactical_collision_chain_length"] == 0
     assert controller.last_decision["projected_collision_chain_length"] == 1
+
+
+def _shadow_abort_controller(telemetry, initial_chain=None):
+    s = Snake(1, 0, 0, 0)
+    controller = BotController(s)
+    controller.strategy = _FixedShadowStrategy()
+    controller.safety_gate = _SequenceSafetyGate(["projected_collision"], telemetry)
+    if initial_chain is None:
+        initial_chain = BotController.SHADOW_ABORT_PROJECTED_CHAIN_FRAMES - 1
+    controller._projected_collision_chain_length = initial_chain
+    controller.update([s], [])
+    return controller
+
+
+def test_shadow_target_aborts_on_projected_chain_negative_body_clearance():
+    controller = _shadow_abort_controller({
+        "nearest_body_clearance": -1.0,
+        "nearest_head_clearance": 24.0,
+        "final_heading_risk": 0.2,
+    })
+
+    assert controller.last_decision["strategy_mode"] == StrategyMode.RECOVER_AFTER_PRESSURE.value
+    assert controller.last_decision["shadow_abort_active"] is True
+    assert (
+        controller.last_decision["shadow_abort_reason"]
+        == "projected_chain_negative_body_clearance"
+    )
+    assert (
+        controller.last_decision["shadow_abort_cooldown_remaining"]
+        == BotController.SHADOW_ABORT_COOLDOWN_FRAMES
+    )
+
+
+def test_shadow_target_aborts_on_projected_chain_negative_head_clearance():
+    controller = _shadow_abort_controller({
+        "nearest_body_clearance": 12.0,
+        "nearest_head_clearance": -1.0,
+        "final_heading_risk": 0.2,
+    })
+
+    assert controller.last_decision["strategy_mode"] == StrategyMode.RECOVER_AFTER_PRESSURE.value
+    assert (
+        controller.last_decision["shadow_abort_reason"]
+        == "projected_chain_negative_head_clearance"
+    )
+
+
+def test_shadow_target_aborts_on_projected_chain_high_final_risk():
+    controller = _shadow_abort_controller({
+        "nearest_body_clearance": 12.0,
+        "nearest_head_clearance": 24.0,
+        "final_heading_risk": BotController.SHADOW_ABORT_RISK_THRESHOLD,
+    })
+
+    assert controller.last_decision["strategy_mode"] == StrategyMode.RECOVER_AFTER_PRESSURE.value
+    assert controller.last_decision["shadow_abort_reason"] == "projected_chain_final_risk"
+
+
+def test_shadow_target_does_not_abort_on_single_projected_collision_frame():
+    controller = _shadow_abort_controller({
+        "nearest_body_clearance": -1.0,
+        "nearest_head_clearance": -1.0,
+        "final_heading_risk": 1.0,
+    }, initial_chain=0)
+
+    assert controller.last_decision["strategy_mode"] == StrategyMode.SHADOW_TARGET.value
+    assert controller.last_decision["shadow_abort_active"] is False
+    assert controller.last_decision["shadow_abort_reason"] is None
+
+
+def test_shadow_target_does_not_abort_when_clearance_and_risk_are_safe():
+    controller = _shadow_abort_controller({
+        "nearest_body_clearance": 12.0,
+        "nearest_head_clearance": 24.0,
+        "final_heading_risk": 0.2,
+    })
+
+    assert controller.last_decision["strategy_mode"] == StrategyMode.SHADOW_TARGET.value
+    assert controller.last_decision["shadow_abort_active"] is False
+    assert controller.last_decision["shadow_abort_reason"] is None
+
+
+def test_shadow_abort_cooldown_prevents_immediate_shadow_reentry():
+    s = Snake(1, 0, 0, 0)
+    controller = BotController(s)
+    controller.strategy = _FixedShadowStrategy()
+    controller.safety_gate = _SequenceSafetyGate(
+        ["projected_collision", "none"],
+        {
+            "nearest_body_clearance": -1.0,
+            "nearest_head_clearance": 24.0,
+            "final_heading_risk": 0.2,
+        },
+    )
+    controller._projected_collision_chain_length = (
+        BotController.SHADOW_ABORT_PROJECTED_CHAIN_FRAMES - 1
+    )
+
+    controller.update([s], [])
+    assert (
+        controller.last_decision["shadow_abort_reason"]
+        == "projected_chain_negative_body_clearance"
+    )
+
+    controller.update([s], [])
+
+    assert controller.last_decision["strategy_mode"] == StrategyMode.RECOVER_AFTER_PRESSURE.value
+    assert controller.last_decision["shadow_abort_active"] is True
+    assert controller.last_decision["shadow_abort_reason"] == "cooldown"
 
 
 def test_missing_scale_body_data_does_not_crash_telemetry():

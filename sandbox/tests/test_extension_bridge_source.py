@@ -227,6 +227,9 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
             "fallback_materially_safer": False,
             "tactical_collision_chain_length": 3,
             "projected_collision_chain_length": 2,
+            "shadow_abort_active": True,
+            "shadow_abort_reason": "projected_chain_negative_body_clearance",
+            "shadow_abort_cooldown_remaining": 30,
             "requested_heading_quality": {"collision_risk": 1.0},
             "final_heading_quality": {"collision_risk": 0.0},
             "safetygate_fallback_quality": {"materially_safer": False},
@@ -240,6 +243,9 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["fallback_materially_safer"] is False
     assert record["tactical_collision_chain_length"] == 3
     assert record["projected_collision_chain_length"] == 2
+    assert record["shadow_abort_active"] is True
+    assert record["shadow_abort_reason"] == "projected_chain_negative_body_clearance"
+    assert record["shadow_abort_cooldown_remaining"] == 30
 
 
 def test_compact_record_flattens_safety_gate_fields_from_nested_quality_fallbacks():
@@ -281,3 +287,6 @@ def test_compact_record_missing_quality_objects_keeps_flattened_keys_null():
     assert record["final_heading_risk"] is None
     assert record["fallback_materially_safer"] is None
     assert record["tactical_collision_chain_length"] is None
+    assert record["shadow_abort_active"] is None
+    assert record["shadow_abort_reason"] is None
+    assert record["shadow_abort_cooldown_remaining"] is None

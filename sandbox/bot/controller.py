@@ -10,6 +10,7 @@ from sandbox.bot.strategy import Strategy, StrategyMode, StrategyResult
 from sandbox.config import Config
 from sandbox.logging_.game_logger import GameLogger
 from sandbox.logging_.metrics import MetricsTracker
+from sandbox.vector import Vector2
 
 
 @dataclass
@@ -37,6 +38,10 @@ class BotController:
     ESCAPE_BOOST_MASS_BUFFER = 60.0
     ESCAPE_BOOST_BURST_FRAMES = 4
     ESCAPE_BOOST_COOLDOWN_FRAMES = 12
+    SHADOW_ABORT_PROJECTED_CHAIN_FRAMES = 12
+    SHADOW_ABORT_CLEARANCE_THRESHOLD = 0.0
+    SHADOW_ABORT_RISK_THRESHOLD = 1.0
+    SHADOW_ABORT_COOLDOWN_FRAMES = 30
 
     def __init__(self, snake, logger: GameLogger | None = None, metrics: MetricsTracker | None = None):
         self.snake = snake
@@ -51,6 +56,7 @@ class BotController:
         self._escape_boost_cooldown = 0
         self._projected_collision_chain_length = 0
         self._tactical_collision_chain_length = 0
+        self._shadow_abort_cooldown_remaining = 0
 
     def update(self, snakes: list, food_items: list, tick: int = 0) -> BotAction:
         if not self.snake.alive:
@@ -58,6 +64,19 @@ class BotController:
 
         perception_state = self.perception.build(self.snake, snakes, food_items)
         strategy_result = self.strategy.decide(perception_state)
+        shadow_abort_active = False
+        shadow_abort_reason = None
+        shadow_abort_source = strategy_result
+        if (
+            self._shadow_abort_cooldown_remaining > 0
+            and strategy_result.mode == StrategyMode.SHADOW_TARGET
+        ):
+            shadow_abort_active = True
+            shadow_abort_reason = "cooldown"
+            strategy_result = self._shadow_abort_recovery_result(
+                perception_state,
+                shadow_abort_reason,
+            )
         steering_result = self.steering.compute(strategy_result, perception_state)
 
         shadow_id = (
@@ -85,6 +104,20 @@ class BotController:
         gate_telemetry = dict(getattr(self.safety_gate, "last_telemetry", {}) or {})
         gate_telemetry["projected_collision_chain_length"] = self._projected_collision_chain_length
         gate_telemetry["tactical_collision_chain_length"] = self._tactical_collision_chain_length
+        abort_reason = self._shadow_abort_reason(strategy_result, gate_telemetry)
+        if abort_reason is not None:
+            shadow_abort_active = True
+            shadow_abort_reason = abort_reason
+            self._shadow_abort_cooldown_remaining = self.SHADOW_ABORT_COOLDOWN_FRAMES
+            strategy_result = self._shadow_abort_recovery_result(
+                perception_state,
+                shadow_abort_reason,
+            )
+        gate_telemetry["shadow_abort_active"] = shadow_abort_active
+        gate_telemetry["shadow_abort_reason"] = shadow_abort_reason
+        gate_telemetry["shadow_abort_cooldown_remaining"] = (
+            self._shadow_abort_cooldown_remaining
+        )
         self.last_decision = {
             "strategy_mode": strategy_result.mode.value,
             "defensive_reason": strategy_result.defensive_reason,
@@ -96,11 +129,11 @@ class BotController:
             "final_heading": action.target_angle,
             "requested_boost": requested_boost,
             "final_boost": action.boost,
-            "shadow_target_id": strategy_result.shadow_target_id,
-            "shadow_distance_error": strategy_result.shadow_distance_error,
-            "shadow_target_heading": strategy_result.shadow_target_heading,
-            "shadow_target_boosting": strategy_result.shadow_target_boosting,
-            "shadow_requested_boost": strategy_result.shadow_requested_boost,
+            "shadow_target_id": shadow_abort_source.shadow_target_id,
+            "shadow_distance_error": shadow_abort_source.shadow_distance_error,
+            "shadow_target_heading": shadow_abort_source.shadow_target_heading,
+            "shadow_target_boosting": shadow_abort_source.shadow_target_boosting,
+            "shadow_requested_boost": shadow_abort_source.shadow_requested_boost,
             "safety_gate_overridden": gate_overridden,
             "safety_gate_reason": gate_reason,
             "active_threat_count": perception_state.active_threat_count,
@@ -170,6 +203,8 @@ class BotController:
 
         self.snake.target_angle = action.target_angle
         self.snake.boosting = action.boost
+        if self._shadow_abort_cooldown_remaining > 0 and abort_reason is None:
+            self._shadow_abort_cooldown_remaining -= 1
         return action
 
     def _should_request_escape_boost(
@@ -255,3 +290,67 @@ class BotController:
             self._tactical_collision_chain_length += 1
         else:
             self._tactical_collision_chain_length = 0
+
+    def _shadow_abort_recovery_result(
+        self,
+        perception_state,
+        reason: str,
+    ) -> StrategyResult:
+        recovery_plan = (
+            self.strategy.select_recovery_heading(perception_state)
+            if hasattr(self.strategy, "select_recovery_heading")
+            else None
+        )
+        if recovery_plan is not None:
+            return StrategyResult(
+                mode=StrategyMode.RECOVER_AFTER_PRESSURE,
+                target_pos=recovery_plan.target,
+                defensive_reason=f"Shadow abort: {reason}",
+                best_escape_heading=recovery_plan.heading,
+                escape_open_space_score=recovery_plan.open_space_score,
+            )
+        target = Vector2(
+            perception_state.my_head.x + math.cos(perception_state.my_angle) * 120.0,
+            perception_state.my_head.y + math.sin(perception_state.my_angle) * 120.0,
+        )
+        return StrategyResult(
+            mode=StrategyMode.RECOVER_AFTER_PRESSURE,
+            target_pos=target,
+            defensive_reason=f"Shadow abort: {reason}",
+        )
+
+    def _shadow_abort_reason(
+        self,
+        strategy_result: StrategyResult,
+        gate_telemetry: dict[str, object],
+    ) -> str | None:
+        if strategy_result.mode != StrategyMode.SHADOW_TARGET:
+            return None
+        chain_length = gate_telemetry.get("projected_collision_chain_length")
+        if not isinstance(chain_length, int):
+            return None
+        if chain_length < self.SHADOW_ABORT_PROJECTED_CHAIN_FRAMES:
+            return None
+
+        body_clearance = gate_telemetry.get("nearest_body_clearance")
+        if (
+            isinstance(body_clearance, (int, float))
+            and body_clearance < self.SHADOW_ABORT_CLEARANCE_THRESHOLD
+        ):
+            return "projected_chain_negative_body_clearance"
+
+        head_clearance = gate_telemetry.get("nearest_head_clearance")
+        if (
+            isinstance(head_clearance, (int, float))
+            and head_clearance < self.SHADOW_ABORT_CLEARANCE_THRESHOLD
+        ):
+            return "projected_chain_negative_head_clearance"
+
+        final_risk = gate_telemetry.get("final_heading_risk")
+        if (
+            isinstance(final_risk, (int, float))
+            and final_risk >= self.SHADOW_ABORT_RISK_THRESHOLD
+        ):
+            return "projected_chain_final_risk"
+
+        return None
