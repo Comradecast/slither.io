@@ -40,6 +40,7 @@ class BotController:
     ESCAPE_BOOST_BURST_FRAMES = 4
     ESCAPE_BOOST_COOLDOWN_FRAMES = 12
     SHADOW_ABORT_PROJECTED_CHAIN_FRAMES = 12
+    SHADOW_ABORT_HIGH_RISK_PROJECTED_CHAIN_FRAMES = 3
     SHADOW_ABORT_CLEARANCE_THRESHOLD = 0.0
     SHADOW_ABORT_RISK_THRESHOLD = 1.0
     SHADOW_ABORT_COOLDOWN_FRAMES = 30
@@ -110,11 +111,21 @@ class BotController:
         gate_telemetry = dict(getattr(self.safety_gate, "last_telemetry", {}) or {})
         gate_telemetry["projected_collision_chain_length"] = self._projected_collision_chain_length
         gate_telemetry["tactical_collision_chain_length"] = self._tactical_collision_chain_length
+        gate_telemetry["shadow_abort_projected_chain_threshold"] = (
+            self.SHADOW_ABORT_PROJECTED_CHAIN_FRAMES
+        )
+        gate_telemetry["shadow_abort_high_risk_projected_chain_threshold"] = (
+            self.SHADOW_ABORT_HIGH_RISK_PROJECTED_CHAIN_FRAMES
+        )
+        gate_telemetry["shadow_abort_trigger_chain_length"] = None
         abort_reason = self._shadow_abort_reason(strategy_result, gate_telemetry)
         if abort_reason is not None:
             shadow_abort_active = True
             shadow_abort_reason = abort_reason
             self._shadow_abort_cooldown_remaining = self.SHADOW_ABORT_COOLDOWN_FRAMES
+            gate_telemetry["shadow_abort_trigger_chain_length"] = (
+                self._projected_collision_chain_length
+            )
             strategy_result = self._shadow_abort_recovery_result(
                 perception_state,
                 shadow_abort_reason,
@@ -350,6 +361,15 @@ class BotController:
         chain_length = gate_telemetry.get("projected_collision_chain_length")
         if not isinstance(chain_length, int):
             return None
+
+        final_risk = gate_telemetry.get("final_heading_risk")
+        if (
+            chain_length >= self.SHADOW_ABORT_HIGH_RISK_PROJECTED_CHAIN_FRAMES
+            and isinstance(final_risk, (int, float))
+            and final_risk >= self.SHADOW_ABORT_RISK_THRESHOLD
+        ):
+            return "projected_chain_final_risk"
+
         if chain_length < self.SHADOW_ABORT_PROJECTED_CHAIN_FRAMES:
             return None
 
@@ -367,7 +387,6 @@ class BotController:
         ):
             return "projected_chain_negative_head_clearance"
 
-        final_risk = gate_telemetry.get("final_heading_risk")
         if (
             isinstance(final_risk, (int, float))
             and final_risk >= self.SHADOW_ABORT_RISK_THRESHOLD

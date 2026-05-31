@@ -230,6 +230,9 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
             "shadow_abort_active": True,
             "shadow_abort_reason": "projected_chain_negative_body_clearance",
             "shadow_abort_cooldown_remaining": 30,
+            "shadow_abort_trigger_chain_length": 12,
+            "shadow_abort_projected_chain_threshold": 12,
+            "shadow_abort_high_risk_projected_chain_threshold": 3,
             "unified_scorer_selected_heading": 1.5,
             "unified_scorer_selected_score": 400.0,
             "unified_scorer_current_score": 200.0,
@@ -294,6 +297,9 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["shadow_abort_active"] is True
     assert record["shadow_abort_reason"] == "projected_chain_negative_body_clearance"
     assert record["shadow_abort_cooldown_remaining"] == 30
+    assert record["shadow_abort_trigger_chain_length"] == 12
+    assert record["shadow_abort_projected_chain_threshold"] == 12
+    assert record["shadow_abort_high_risk_projected_chain_threshold"] == 3
     assert record["unified_scorer_selected_heading"] == 1.5
     assert record["unified_scorer_selected_score"] == 400.0
     assert record["unified_scorer_current_score"] == 200.0
@@ -367,6 +373,9 @@ def test_compact_record_missing_quality_objects_keeps_flattened_keys_null():
     assert record["shadow_abort_active"] is None
     assert record["shadow_abort_reason"] is None
     assert record["shadow_abort_cooldown_remaining"] is None
+    assert record["shadow_abort_trigger_chain_length"] is None
+    assert record["shadow_abort_projected_chain_threshold"] is None
+    assert record["shadow_abort_high_risk_projected_chain_threshold"] is None
     assert record["unified_scorer_selected_heading"] is None
     assert record["unified_scorer_selected_score"] is None
     assert record["unified_scorer_current_score"] is None

@@ -701,6 +701,38 @@ def test_shadow_target_aborts_on_projected_chain_high_final_risk():
     assert controller.last_decision["shadow_abort_reason"] == "projected_chain_final_risk"
 
 
+def test_shadow_target_aborts_early_on_sustained_projected_chain_high_final_risk():
+    controller = _shadow_abort_controller({
+        "nearest_body_clearance": 12.0,
+        "nearest_head_clearance": 24.0,
+        "final_heading_risk": BotController.SHADOW_ABORT_RISK_THRESHOLD,
+    }, initial_chain=BotController.SHADOW_ABORT_HIGH_RISK_PROJECTED_CHAIN_FRAMES - 1)
+
+    assert controller.last_decision["strategy_mode"] == StrategyMode.RECOVER_AFTER_PRESSURE.value
+    assert controller.last_decision["shadow_abort_reason"] == "projected_chain_final_risk"
+    assert (
+        controller.last_decision["shadow_abort_trigger_chain_length"]
+        == BotController.SHADOW_ABORT_HIGH_RISK_PROJECTED_CHAIN_FRAMES
+    )
+    assert (
+        controller.last_decision["shadow_abort_high_risk_projected_chain_threshold"]
+        == BotController.SHADOW_ABORT_HIGH_RISK_PROJECTED_CHAIN_FRAMES
+    )
+
+
+def test_shadow_target_does_not_abort_high_final_risk_below_early_chain_threshold():
+    controller = _shadow_abort_controller({
+        "nearest_body_clearance": 12.0,
+        "nearest_head_clearance": 24.0,
+        "final_heading_risk": BotController.SHADOW_ABORT_RISK_THRESHOLD,
+    }, initial_chain=BotController.SHADOW_ABORT_HIGH_RISK_PROJECTED_CHAIN_FRAMES - 2)
+
+    assert controller.last_decision["strategy_mode"] == StrategyMode.SHADOW_TARGET.value
+    assert controller.last_decision["shadow_abort_active"] is False
+    assert controller.last_decision["shadow_abort_reason"] is None
+    assert controller.last_decision["shadow_abort_trigger_chain_length"] is None
+
+
 def test_shadow_target_does_not_abort_on_single_projected_collision_frame():
     controller = _shadow_abort_controller({
         "nearest_body_clearance": -1.0,
