@@ -55,6 +55,7 @@ class PerceivedObstacle:
     distance: float
     radius: float
     scale: float | None = None
+    segment_index: int | None = None
 
 
 @dataclass
@@ -233,6 +234,7 @@ class Perception:
                     distance=dist,
                     radius=enemy_radius,
                     scale=getattr(s, "scale", None),
+                    segment_index=i,
                 ))
                     
         self._age_missing_tracks(self._snake_memory, observed_snakes)

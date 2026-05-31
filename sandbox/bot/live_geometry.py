@@ -21,6 +21,31 @@ class GeometryObstacle:
 
 
 @dataclass(frozen=True)
+class BodyCapsule:
+    snake_id: int | None
+    ax: float
+    ay: float
+    bx: float
+    by: float
+    radius: float
+    kind: str = "body"
+
+
+@dataclass(frozen=True)
+class HeadDisk:
+    snake_id: int | None
+    x: float
+    y: float
+    radius: float
+    heading: float
+    wanted_heading: float | None
+    speed: float
+    velocity_x: float | None = None
+    velocity_y: float | None = None
+    kind: str = "head"
+
+
+@dataclass(frozen=True)
 class AngularSector:
     index: int
     center_angle: float
@@ -49,6 +74,32 @@ class OpenArc:
 
 
 @dataclass(frozen=True)
+class TrajectorySample:
+    frame: int
+    elapsed: float
+    x: float
+    y: float
+    heading: float
+    body_clearance: float | None
+    head_clearance: float | None
+    boundary_clearance: float | None
+    min_clearance: float | None
+
+
+@dataclass(frozen=True)
+class SweptTrajectoryClearance:
+    heading: float
+    samples: tuple[TrajectorySample, ...]
+    min_body_clearance: float | None
+    min_head_clearance: float | None
+    min_boundary_clearance: float | None
+    min_total_clearance: float | None
+    clearance_trend: float | None
+    recovery_score: float
+    collision_imminent: bool
+
+
+@dataclass(frozen=True)
 class CandidateGeometry:
     heading: float
     projected_body_clearance_t1: float | None
@@ -66,6 +117,14 @@ class CandidateGeometry:
     angular_sector_blocked: bool
     open_arc_alignment_score: float
     boundary_forward_distance: float | None
+    swept_min_body_clearance: float | None
+    swept_min_head_clearance: float | None
+    swept_min_boundary_clearance: float | None
+    swept_min_total_clearance: float | None
+    swept_clearance_trend: float | None
+    swept_collision_imminent: bool
+    swept_recovery_score: float
+    radar_open_but_swept_blocked: bool
     turn_cost: float
     score: float
     reason: str | None
@@ -107,12 +166,19 @@ class LiveGeometryAnalyzer:
     BODY_RADIUS_MULTIPLIER = 1.0
     CLEARANCE_NORMALIZER = 220.0
     BOUNDARY_NORMALIZER = 600.0
-    W_BODY_CLEARANCE = 360.0
-    W_HEAD_CLEARANCE = 260.0
-    W_RADAR_OPEN = 220.0
-    W_OPEN_ARC = 180.0
-    W_BOUNDARY = 120.0
-    W_TURN_COST = 80.0
+    BODY_SAFETY_BUFFER = 2.0
+    HEAD_SAFETY_BUFFER = 2.0
+    BOUNDARY_SAFETY_BUFFER = 0.0
+    MAX_TURN_RADIANS_PER_SAMPLE = Config.BASE_TURN_RATE * PROJECTED_DT
+    W_SWEPT_TOTAL_CLEARANCE = 1000.0
+    W_SWEPT_BODY_CLEARANCE = 700.0
+    W_SWEPT_HEAD_CLEARANCE = 500.0
+    W_SWEPT_TREND = 250.0
+    W_RADAR_OPEN = 40.0
+    W_OPEN_ARC = 40.0
+    W_BOUNDARY = 160.0
+    W_TURN_COST = 35.0
+    COLLISION_IMMINENT_PENALTY = 2000.0
 
     @staticmethod
     def normalize_angle(angle: float) -> float:
@@ -201,12 +267,81 @@ class LiveGeometryAnalyzer:
             ))
         return tuple(obstacles)
 
+    def body_capsules(self, perception: PerceptionState) -> tuple[BodyCapsule, ...]:
+        player_radius = self.player_radius(perception)
+        grouped: dict[int | None, list[tuple[int | None, float, float, float]]] = {}
+        for obstacle in perception.visible_obstacles:
+            radius = (
+                player_radius
+                + self.scale_radius(
+                    scale=obstacle.scale,
+                    fallback_radius=obstacle.radius,
+                    multiplier=self.BODY_RADIUS_MULTIPLIER,
+                )
+                + self.BODY_SAFETY_BUFFER
+            )
+            grouped.setdefault(obstacle.source_id, []).append((
+                obstacle.segment_index,
+                obstacle.pos.x,
+                obstacle.pos.y,
+                radius,
+            ))
+
+        capsules: list[BodyCapsule] = []
+        for snake_id, points in grouped.items():
+            if all(segment_index is not None for segment_index, *_ in points):
+                points = sorted(points, key=lambda point: point[0])
+            for _segment_index, x, y, radius in points:
+                capsules.append(BodyCapsule(snake_id, x, y, x, y, radius))
+            for first, second in zip(points, points[1:]):
+                _first_segment, ax, ay, first_radius = first
+                _second_segment, bx, by, second_radius = second
+                capsules.append(BodyCapsule(
+                    snake_id,
+                    ax,
+                    ay,
+                    bx,
+                    by,
+                    max(first_radius, second_radius),
+                ))
+        return tuple(capsules)
+
+    def head_disks(self, perception: PerceptionState) -> tuple[HeadDisk, ...]:
+        player_radius = self.player_radius(perception)
+        heads: list[HeadDisk] = []
+        for enemy in perception.visible_snakes:
+            radius = (
+                player_radius
+                + self.scale_radius(
+                    scale=enemy.scale,
+                    fallback_radius=enemy.radius,
+                    multiplier=self.HEAD_RADIUS_MULTIPLIER,
+                )
+                + self.HEAD_SAFETY_BUFFER
+            )
+            velocity_x = enemy.velocity.x if enemy.velocity is not None else None
+            velocity_y = enemy.velocity.y if enemy.velocity is not None else None
+            heads.append(HeadDisk(
+                snake_id=enemy.id,
+                x=enemy.head.x,
+                y=enemy.head.y,
+                radius=radius,
+                heading=enemy.heading,
+                wanted_heading=enemy.wanted_heading,
+                speed=max(1.0, enemy.speed),
+                velocity_x=velocity_x,
+                velocity_y=velocity_y,
+            ))
+        return tuple(heads)
+
     def analyze(
         self,
         perception: PerceptionState,
         candidate_headings: list[float] | tuple[float, ...],
     ) -> LiveGeometryAnalysis:
         obstacles = self.geometry_obstacles(perception)
+        body_capsules = self.body_capsules(perception)
+        head_disks = self.head_disks(perception)
         sectors = self._angular_sectors(obstacles)
         radar_rays = self._radar_scan(perception, obstacles)
         largest_open_arc = self._largest_open_arc(sectors)
@@ -222,6 +357,8 @@ class LiveGeometryAnalyzer:
                 sectors=sectors,
                 radar_rays=radar_rays,
                 largest_open_arc=largest_open_arc,
+                body_capsules=body_capsules,
+                head_disks=head_disks,
             )
             for heading in self._unique_headings(candidate_headings)
         )
@@ -366,12 +503,22 @@ class LiveGeometryAnalyzer:
         sectors: tuple[AngularSector, ...] | None = None,
         radar_rays: tuple[RadarRay, ...] | None = None,
         largest_open_arc: OpenArc | None = None,
+        body_capsules: tuple[BodyCapsule, ...] | None = None,
+        head_disks: tuple[HeadDisk, ...] | None = None,
     ) -> CandidateGeometry:
         obstacles = self.geometry_obstacles(perception) if obstacles is None else obstacles
         sectors = self._angular_sectors(obstacles) if sectors is None else sectors
         radar_rays = self._radar_scan(perception, obstacles) if radar_rays is None else radar_rays
         largest_open_arc = self._largest_open_arc(sectors) if largest_open_arc is None else largest_open_arc
-        projected = self._projected_clearance(perception, heading)
+        body_capsules = self.body_capsules(perception) if body_capsules is None else body_capsules
+        head_disks = self.head_disks(perception) if head_disks is None else head_disks
+        swept = self.swept_trajectory_clearance(
+            perception,
+            heading,
+            body_capsules=body_capsules,
+            head_disks=head_disks,
+        )
+        projected = self._projected_clearance_from_swept(swept)
         radar_ray = self._nearest_radar_ray(heading, radar_rays)
         sector = sectors[self._sector_index(heading)] if sectors else None
         boundary_forward_distance = self._boundary_distance_along_ray(
@@ -381,21 +528,38 @@ class LiveGeometryAnalyzer:
         )
         open_arc_alignment_score = self._open_arc_alignment(heading, largest_open_arc)
         turn_cost = abs(self.normalize_angle(heading - perception.my_angle))
-        body_clearance = projected["min_projected_body_clearance"]
-        head_clearance = projected["min_projected_head_clearance"]
+        body_clearance = swept.min_body_clearance
+        head_clearance = swept.min_head_clearance
+        total_clearance = swept.min_total_clearance
+        boundary_clearance = swept.min_boundary_clearance
+        radar_open_but_swept_blocked = (
+            radar_ray is not None
+            and radar_ray.open_distance >= self.RADAR_DISTANCE * 0.75
+            and swept.collision_imminent
+        )
         score = (
-            self._normalized_clearance(body_clearance) * self.W_BODY_CLEARANCE
-            + self._normalized_clearance(head_clearance) * self.W_HEAD_CLEARANCE
+            self._normalized_clearance(total_clearance) * self.W_SWEPT_TOTAL_CLEARANCE
+            + self._normalized_clearance(body_clearance) * self.W_SWEPT_BODY_CLEARANCE
+            + self._normalized_clearance(head_clearance) * self.W_SWEPT_HEAD_CLEARANCE
+            + self._normalized_clearance(swept.clearance_trend) * self.W_SWEPT_TREND
             + self._normalized_distance(radar_ray.open_distance if radar_ray else None) * self.W_RADAR_OPEN
             + open_arc_alignment_score * self.W_OPEN_ARC
-            + self._normalized_boundary(boundary_forward_distance) * self.W_BOUNDARY
+            + self._normalized_boundary(boundary_clearance) * self.W_BOUNDARY
             - turn_cost * self.W_TURN_COST
         )
+        if swept.collision_imminent:
+            score -= self.COLLISION_IMMINENT_PENALTY
         reason = None
+        if swept.collision_imminent:
+            reason = "swept_collision_imminent"
         if body_clearance is not None and body_clearance < 0.0:
-            reason = "negative_scale_body_clearance"
+            reason = "negative_swept_body_clearance"
         elif head_clearance is not None and head_clearance < 0.0:
-            reason = "negative_scale_head_clearance"
+            reason = "negative_swept_head_clearance"
+        elif boundary_clearance is not None and boundary_clearance < 0.0:
+            reason = "negative_swept_boundary_clearance"
+        elif radar_open_but_swept_blocked:
+            reason = "radar_open_but_swept_blocked"
         elif radar_ray is not None and radar_ray.blocked:
             reason = f"radar_{radar_ray.first_collision_kind}"
         elif sector is not None and sector.blocked:
@@ -417,83 +581,205 @@ class LiveGeometryAnalyzer:
             angular_sector_blocked=sector.blocked if sector else False,
             open_arc_alignment_score=open_arc_alignment_score,
             boundary_forward_distance=boundary_forward_distance,
+            swept_min_body_clearance=swept.min_body_clearance,
+            swept_min_head_clearance=swept.min_head_clearance,
+            swept_min_boundary_clearance=swept.min_boundary_clearance,
+            swept_min_total_clearance=swept.min_total_clearance,
+            swept_clearance_trend=swept.clearance_trend,
+            swept_collision_imminent=swept.collision_imminent,
+            swept_recovery_score=swept.recovery_score,
+            radar_open_but_swept_blocked=radar_open_but_swept_blocked,
             turn_cost=turn_cost,
             score=score,
             reason=reason,
         )
+
+    def swept_trajectory_clearance(
+        self,
+        perception: PerceptionState,
+        heading: float,
+        *,
+        body_capsules: tuple[BodyCapsule, ...] | None = None,
+        head_disks: tuple[HeadDisk, ...] | None = None,
+    ) -> SweptTrajectoryClearance:
+        body_capsules = self.body_capsules(perception) if body_capsules is None else body_capsules
+        head_disks = self.head_disks(perception) if head_disks is None else head_disks
+        body_clearances: list[float | None] = []
+        head_clearances: list[float | None] = []
+        boundary_clearances: list[float | None] = []
+        min_clearances: list[float | None] = []
+        samples: list[TrajectorySample] = []
+        speed = max(1.0, perception.my_speed)
+        x = perception.my_head.x
+        y = perception.my_head.y
+        current_heading = perception.my_angle
+        horizon_set = set(self.PROJECTED_CLEARANCE_HORIZONS)
+        max_horizon = max(self.PROJECTED_CLEARANCE_HORIZONS)
+        target_heading = self.normalize_angle(heading)
+        for frame in range(1, max_horizon + 1):
+            delta = self.normalize_angle(target_heading - current_heading)
+            clamped_delta = max(
+                -self.MAX_TURN_RADIANS_PER_SAMPLE,
+                min(self.MAX_TURN_RADIANS_PER_SAMPLE, delta),
+            )
+            current_heading = self.normalize_angle(current_heading + clamped_delta)
+            x += math.cos(current_heading) * speed * self.PROJECTED_DT
+            y += math.sin(current_heading) * speed * self.PROJECTED_DT
+            elapsed = frame * self.PROJECTED_DT
+            if frame not in horizon_set:
+                continue
+            body_clearance = self.nearest_clearance_to_body_capsules(x, y, body_capsules)
+            head_clearance = self.nearest_clearance_to_projected_heads(x, y, head_disks, elapsed)
+            boundary_clearance = (
+                Config.WORLD_RADIUS
+                - math.hypot(x, y)
+                - self.player_radius(perception)
+                - self.BOUNDARY_SAFETY_BUFFER
+            )
+            min_clearance = self._min_or_none([
+                body_clearance,
+                head_clearance,
+                boundary_clearance,
+            ])
+            body_clearances.append(body_clearance)
+            head_clearances.append(head_clearance)
+            boundary_clearances.append(boundary_clearance)
+            min_clearances.append(min_clearance)
+            samples.append(TrajectorySample(
+                frame=frame,
+                elapsed=elapsed,
+                x=x,
+                y=y,
+                heading=current_heading,
+                body_clearance=body_clearance,
+                head_clearance=head_clearance,
+                boundary_clearance=boundary_clearance,
+                min_clearance=min_clearance,
+            ))
+
+        first_clearance = min_clearances[0] if min_clearances else None
+        last_clearance = min_clearances[-1] if min_clearances else None
+        clearance_trend = (
+            last_clearance - first_clearance
+            if first_clearance is not None and last_clearance is not None
+            else None
+        )
+        min_total_clearance = self._min_or_none(min_clearances)
+        recovery_score = (
+            self._normalized_clearance(min_total_clearance)
+            + 0.5 * self._normalized_clearance(clearance_trend)
+        )
+        collision_imminent = any(
+            value is not None and value < 0.0
+            for value in min_clearances
+        )
+        return SweptTrajectoryClearance(
+            heading=target_heading,
+            samples=tuple(samples),
+            min_body_clearance=self._min_or_none(body_clearances),
+            min_head_clearance=self._min_or_none(head_clearances),
+            min_boundary_clearance=self._min_or_none(boundary_clearances),
+            min_total_clearance=min_total_clearance,
+            clearance_trend=clearance_trend,
+            recovery_score=recovery_score,
+            collision_imminent=collision_imminent,
+        )
+
+    def _projected_clearance_from_swept(
+        self,
+        swept: SweptTrajectoryClearance,
+    ) -> dict[str, float | None]:
+        body_clearances = [sample.body_clearance for sample in swept.samples]
+        head_clearances = [sample.head_clearance for sample in swept.samples]
+        while len(body_clearances) < 4:
+            body_clearances.append(None)
+        while len(head_clearances) < 4:
+            head_clearances.append(None)
+        return {
+            "projected_body_clearance_t1": body_clearances[0],
+            "projected_body_clearance_t3": body_clearances[1],
+            "projected_body_clearance_t6": body_clearances[2],
+            "projected_body_clearance_t10": body_clearances[3],
+            "min_projected_body_clearance": swept.min_body_clearance,
+            "projected_head_clearance_t1": head_clearances[0],
+            "projected_head_clearance_t3": head_clearances[1],
+            "projected_head_clearance_t6": head_clearances[2],
+            "projected_head_clearance_t10": head_clearances[3],
+            "min_projected_head_clearance": swept.min_head_clearance,
+            "clearance_trend": swept.clearance_trend,
+        }
+
+    @staticmethod
+    def distance_point_to_segment(
+        px: float,
+        py: float,
+        ax: float,
+        ay: float,
+        bx: float,
+        by: float,
+    ) -> float:
+        dx = bx - ax
+        dy = by - ay
+        segment_len_sq = dx * dx + dy * dy
+        if segment_len_sq <= 0.0:
+            return math.hypot(px - ax, py - ay)
+        t = ((px - ax) * dx + (py - ay) * dy) / segment_len_sq
+        t = max(0.0, min(1.0, t))
+        closest_x = ax + t * dx
+        closest_y = ay + t * dy
+        return math.hypot(px - closest_x, py - closest_y)
+
+    @classmethod
+    def distance_point_to_capsule_clearance(
+        cls,
+        px: float,
+        py: float,
+        capsule: BodyCapsule,
+    ) -> float:
+        return (
+            cls.distance_point_to_segment(px, py, capsule.ax, capsule.ay, capsule.bx, capsule.by)
+            - capsule.radius
+        )
+
+    @classmethod
+    def nearest_clearance_to_body_capsules(
+        cls,
+        px: float,
+        py: float,
+        capsules: tuple[BodyCapsule, ...],
+    ) -> float | None:
+        values = [
+            cls.distance_point_to_capsule_clearance(px, py, capsule)
+            for capsule in capsules
+        ]
+        return min(values) if values else None
+
+    @staticmethod
+    def nearest_clearance_to_projected_heads(
+        px: float,
+        py: float,
+        heads: tuple[HeadDisk, ...],
+        elapsed: float,
+    ) -> float | None:
+        values = []
+        for head in heads:
+            if head.velocity_x is not None and head.velocity_y is not None:
+                head_x = head.x + head.velocity_x * elapsed
+                head_y = head.y + head.velocity_y * elapsed
+            else:
+                heading = head.wanted_heading if head.wanted_heading is not None else head.heading
+                head_x = head.x + math.cos(heading) * head.speed * elapsed
+                head_y = head.y + math.sin(heading) * head.speed * elapsed
+            values.append(math.hypot(head_x - px, head_y - py) - head.radius)
+        return min(values) if values else None
 
     def _projected_clearance(
         self,
         perception: PerceptionState,
         heading: float,
     ) -> dict[str, float | None]:
-        player_radius = self.player_radius(perception)
-        body_clearances: list[float | None] = []
-        head_clearances: list[float | None] = []
-        speed = max(1.0, perception.my_speed)
-        for horizon in self.PROJECTED_CLEARANCE_HORIZONS:
-            elapsed = horizon * self.PROJECTED_DT
-            projected_x = perception.my_head.x + math.cos(heading) * speed * elapsed
-            projected_y = perception.my_head.y + math.sin(heading) * speed * elapsed
-            body_clearance = None
-            if perception.visible_obstacles:
-                body_clearance = min(
-                    math.hypot(obstacle.pos.x - projected_x, obstacle.pos.y - projected_y)
-                    - (
-                        player_radius
-                        + self.scale_radius(
-                            scale=obstacle.scale,
-                            fallback_radius=obstacle.radius,
-                            multiplier=self.BODY_RADIUS_MULTIPLIER,
-                        )
-                    )
-                    for obstacle in perception.visible_obstacles
-                )
-            body_clearances.append(body_clearance)
-            head_clearance = None
-            if perception.visible_snakes:
-                values = []
-                for enemy in perception.visible_snakes:
-                    if enemy.velocity is not None:
-                        enemy_x = enemy.head.x + enemy.velocity.x * elapsed
-                        enemy_y = enemy.head.y + enemy.velocity.y * elapsed
-                    else:
-                        enemy_heading = enemy.wanted_heading if enemy.wanted_heading is not None else enemy.heading
-                        enemy_speed = max(1.0, enemy.speed)
-                        enemy_x = enemy.head.x + math.cos(enemy_heading) * enemy_speed * elapsed
-                        enemy_y = enemy.head.y + math.sin(enemy_heading) * enemy_speed * elapsed
-                    values.append(
-                        math.hypot(enemy_x - projected_x, enemy_y - projected_y)
-                        - (
-                            player_radius
-                            + self.scale_radius(
-                                scale=enemy.scale,
-                                fallback_radius=enemy.radius,
-                                multiplier=self.HEAD_RADIUS_MULTIPLIER,
-                            )
-                        )
-                    )
-                head_clearance = min(values)
-            head_clearances.append(head_clearance)
-        first_clearance = self._min_or_none([body_clearances[0], head_clearances[0]])
-        last_clearance = self._min_or_none([body_clearances[-1], head_clearances[-1]])
-        return {
-            "projected_body_clearance_t1": body_clearances[0],
-            "projected_body_clearance_t3": body_clearances[1],
-            "projected_body_clearance_t6": body_clearances[2],
-            "projected_body_clearance_t10": body_clearances[3],
-            "min_projected_body_clearance": self._min_or_none(body_clearances),
-            "projected_head_clearance_t1": head_clearances[0],
-            "projected_head_clearance_t3": head_clearances[1],
-            "projected_head_clearance_t6": head_clearances[2],
-            "projected_head_clearance_t10": head_clearances[3],
-            "min_projected_head_clearance": self._min_or_none(head_clearances),
-            "clearance_trend": (
-                last_clearance - first_clearance
-                if first_clearance is not None and last_clearance is not None
-                else None
-            ),
-        }
+        swept = self.swept_trajectory_clearance(perception, heading)
+        return self._projected_clearance_from_swept(swept)
 
     def _nearest_clearance(
         self,
@@ -636,6 +922,14 @@ class LiveGeometryController:
             "min_projected_body_clearance": candidate.min_projected_body_clearance,
             "min_projected_head_clearance": candidate.min_projected_head_clearance,
             "clearance_trend": candidate.clearance_trend,
+            "swept_min_body_clearance": candidate.swept_min_body_clearance,
+            "swept_min_head_clearance": candidate.swept_min_head_clearance,
+            "swept_min_boundary_clearance": candidate.swept_min_boundary_clearance,
+            "swept_min_total_clearance": candidate.swept_min_total_clearance,
+            "swept_clearance_trend": candidate.swept_clearance_trend,
+            "swept_collision_imminent": candidate.swept_collision_imminent,
+            "swept_recovery_score": candidate.swept_recovery_score,
+            "radar_open_but_swept_blocked": candidate.radar_open_but_swept_blocked,
             "radar_open_distance": candidate.radar_open_distance,
             "angular_sector_blocked": candidate.angular_sector_blocked,
             "open_arc_alignment_score": candidate.open_arc_alignment_score,
@@ -665,6 +959,11 @@ class LiveGeometryController:
             requested_boost=requested_boost,
         )
         legacy_delta = choice.selected_score - choice.legacy_final_candidate.score
+        swept_score_delta = choice.selected_score - choice.legacy_final_candidate.score
+        radar_clearance_disagreement = any(
+            candidate.radar_open_but_swept_blocked
+            for candidate in analysis.candidate_geometry
+        )
         agrees = abs(
             LiveGeometryAnalyzer.normalize_angle(
                 choice.selected_heading - legacy_final_heading
@@ -685,6 +984,16 @@ class LiveGeometryController:
                 self.compact_candidate(candidate)
                 for candidate in choice.top_candidates
             ],
+            "geometry_swept_selected_min_clearance": choice.selected_candidate.swept_min_total_clearance,
+            "geometry_swept_selected_body_clearance": choice.selected_candidate.swept_min_body_clearance,
+            "geometry_swept_selected_head_clearance": choice.selected_candidate.swept_min_head_clearance,
+            "geometry_swept_selected_boundary_clearance": choice.selected_candidate.swept_min_boundary_clearance,
+            "geometry_swept_selected_clearance_trend": choice.selected_candidate.swept_clearance_trend,
+            "geometry_swept_selected_collision_imminent": choice.selected_candidate.swept_collision_imminent,
+            "geometry_swept_legacy_min_clearance": choice.legacy_final_candidate.swept_min_total_clearance,
+            "geometry_swept_legacy_clearance_trend": choice.legacy_final_candidate.swept_clearance_trend,
+            "geometry_swept_score_delta_vs_legacy": swept_score_delta,
+            "geometry_radar_clearance_disagreement": radar_clearance_disagreement,
             "nearest_scale_body_clearance": analysis.nearest_scale_body_clearance,
             "nearest_scale_head_clearance": analysis.nearest_scale_head_clearance,
             "scale_body_clearance_delta_vs_current": self._delta(

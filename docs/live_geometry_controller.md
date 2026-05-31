@@ -24,9 +24,9 @@ The design is based on concepts surveyed in `docs/prior_art_slither_bots.md`:
 - angular occupancy sectors
 - nearest blocker per sector
 - largest open arc extraction
-- radar-style first-collision ray scans
+- radar-style first-collision ray scans as diagnostics
 - open-ray fraction and surround pressure
-- candidate-specific projected clearance
+- short-horizon swept trajectory clearance against inflated body/head geometry
 
 The implementation re-creates these ideas in Python against normalized
 `PerceptionState`; it does not copy public bot JavaScript.
@@ -48,9 +48,13 @@ The analyzer consumes:
 Implemented in `sandbox/bot/live_geometry.py`:
 
 - `GeometryObstacle`
+- `BodyCapsule`
+- `HeadDisk`
 - `AngularSector`
 - `RadarRay`
 - `OpenArc`
+- `TrajectorySample`
+- `SweptTrajectoryClearance`
 - `CandidateGeometry`
 - `LiveGeometryAnalysis`
 - `LiveGeometryChoice`
@@ -59,17 +63,25 @@ Implemented in `sandbox/bot/live_geometry.py`:
 
 ## Geometry Features
 
-The first slice computes:
+The current telemetry slice computes:
 
 - scale-aware body/head clearances beside current clearance
 - angular occupancy over 32 sectors
 - largest open arc
-- 32-ray radar scan up to a fixed local distance
-- candidate-specific projected body/head clearance at t+1, t+3, t+6, and t+10
-- radar open distance for each candidate
-- open-arc alignment score
+- 32-ray radar scan up to a fixed local distance for diagnostics
+- body capsules between sampled body points, with point-capsule fallback for
+  each sampled point
+- projected enemy head disks using captured velocity when available
+- turn-limited swept candidate trajectory samples at t+1, t+3, t+6, and t+10
+- candidate-specific swept body/head/boundary/min clearance
+- radar/open-arc values as secondary diagnostics and low-weight score inputs
 - boundary forward distance
 - geometry score and top candidates
+
+Ray/radar logic is no longer treated as the primary truth source for the
+geometry comparison score. A candidate with an apparently open radar ray can
+still be marked blocked when the short-horizon swept path intersects inflated
+body/head geometry.
 
 ## Telemetry Fields
 
@@ -85,6 +97,16 @@ geometry_agrees_with_legacy_final
 geometry_score_delta_vs_legacy_final
 geometry_selected_reason
 geometry_top_candidates
+geometry_swept_selected_min_clearance
+geometry_swept_selected_body_clearance
+geometry_swept_selected_head_clearance
+geometry_swept_selected_boundary_clearance
+geometry_swept_selected_clearance_trend
+geometry_swept_selected_collision_imminent
+geometry_swept_legacy_min_clearance
+geometry_swept_legacy_clearance_trend
+geometry_swept_score_delta_vs_legacy
+geometry_radar_clearance_disagreement
 ```
 
 Scale-aware clearance:
@@ -113,6 +135,19 @@ geometry_radar_open_distance_requested
 geometry_radar_open_distance_final
 geometry_radar_best_heading
 geometry_radar_best_open_distance
+```
+
+Each entry in `geometry_top_candidates` also includes swept candidate fields:
+
+```text
+swept_min_body_clearance
+swept_min_head_clearance
+swept_min_boundary_clearance
+swept_min_total_clearance
+swept_clearance_trend
+swept_collision_imminent
+swept_recovery_score
+radar_open_but_swept_blocked
 ```
 
 Boost diagnostics only:
@@ -153,4 +188,3 @@ This is not:
 - another shadow-abort/cooldown threshold patch
 - full A* pathfinding
 - deletion of legacy Strategy/SafetyGate flow
-

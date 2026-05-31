@@ -258,6 +258,16 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
             "geometry_agrees_with_legacy_final": False,
             "geometry_score_delta_vs_legacy_final": 80.0,
             "geometry_selected_reason": "radar_body",
+            "geometry_swept_selected_min_clearance": 42.0,
+            "geometry_swept_selected_body_clearance": 42.0,
+            "geometry_swept_selected_head_clearance": 64.0,
+            "geometry_swept_selected_boundary_clearance": 1500.0,
+            "geometry_swept_selected_clearance_trend": 8.0,
+            "geometry_swept_selected_collision_imminent": False,
+            "geometry_swept_legacy_min_clearance": 12.0,
+            "geometry_swept_legacy_clearance_trend": -6.0,
+            "geometry_swept_score_delta_vs_legacy": 80.0,
+            "geometry_radar_clearance_disagreement": True,
             "nearest_scale_body_clearance": 12.0,
             "nearest_scale_head_clearance": 18.0,
             "scale_body_clearance_delta_vs_current": -3.0,
@@ -286,6 +296,14 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
                     "min_projected_body_clearance": 42.0,
                     "min_projected_head_clearance": 64.0,
                     "clearance_trend": 8.0,
+                    "swept_min_body_clearance": 42.0,
+                    "swept_min_head_clearance": 64.0,
+                    "swept_min_boundary_clearance": 1500.0,
+                    "swept_min_total_clearance": 42.0,
+                    "swept_clearance_trend": 8.0,
+                    "swept_collision_imminent": False,
+                    "swept_recovery_score": 0.2,
+                    "radar_open_but_swept_blocked": True,
                     "radar_open_distance": 900.0,
                     "angular_sector_blocked": False,
                     "open_arc_alignment_score": 0.9,
@@ -368,6 +386,16 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["geometry_agrees_with_legacy_final"] is False
     assert record["geometry_score_delta_vs_legacy_final"] == 80.0
     assert record["geometry_selected_reason"] == "radar_body"
+    assert record["geometry_swept_selected_min_clearance"] == 42.0
+    assert record["geometry_swept_selected_body_clearance"] == 42.0
+    assert record["geometry_swept_selected_head_clearance"] == 64.0
+    assert record["geometry_swept_selected_boundary_clearance"] == 1500.0
+    assert record["geometry_swept_selected_clearance_trend"] == 8.0
+    assert record["geometry_swept_selected_collision_imminent"] is False
+    assert record["geometry_swept_legacy_min_clearance"] == 12.0
+    assert record["geometry_swept_legacy_clearance_trend"] == -6.0
+    assert record["geometry_swept_score_delta_vs_legacy"] == 80.0
+    assert record["geometry_radar_clearance_disagreement"] is True
     assert record["nearest_scale_body_clearance"] == 12.0
     assert record["nearest_scale_head_clearance"] == 18.0
     assert record["scale_body_clearance_delta_vs_current"] == -3.0
@@ -389,6 +417,8 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["geometry_selected_boost_allowed"] is False
     assert record["geometry_selected_boost_reason"] == "not_requested"
     assert record["geometry_top_candidates"][0]["radar_open_distance"] == 900.0
+    assert record["geometry_top_candidates"][0]["swept_min_total_clearance"] == 42.0
+    assert record["geometry_top_candidates"][0]["radar_open_but_swept_blocked"] is True
     assert record["unified_scorer_candidate_count"] == 35
     assert record["unified_scorer_heading_span"] == 6.08
     assert record["unified_scorer_top_heading_span"] == 1.57

@@ -465,6 +465,8 @@ def test_controller_decision_includes_live_geometry_comparison_telemetry():
     assert controller.last_decision["geometry_top_candidates"]
     assert controller.last_decision["nearest_scale_body_clearance"] is not None
     assert controller.last_decision["geometry_radar_best_open_distance"] is not None
+    assert controller.last_decision["geometry_swept_selected_min_clearance"] is not None
+    assert controller.last_decision["geometry_radar_clearance_disagreement"] in {True, False}
 
 
 class _FixedStrategy:

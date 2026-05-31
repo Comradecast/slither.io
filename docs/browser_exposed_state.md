@@ -222,6 +222,16 @@ geometry_agrees_with_legacy_final
 geometry_score_delta_vs_legacy_final
 geometry_selected_reason
 geometry_top_candidates
+geometry_swept_selected_min_clearance
+geometry_swept_selected_body_clearance
+geometry_swept_selected_head_clearance
+geometry_swept_selected_boundary_clearance
+geometry_swept_selected_clearance_trend
+geometry_swept_selected_collision_imminent
+geometry_swept_legacy_min_clearance
+geometry_swept_legacy_clearance_trend
+geometry_swept_score_delta_vs_legacy
+geometry_radar_clearance_disagreement
 nearest_scale_body_clearance
 nearest_scale_head_clearance
 scale_body_clearance_delta_vs_current
@@ -242,6 +252,22 @@ geometry_radar_best_heading
 geometry_radar_best_open_distance
 geometry_selected_boost_allowed
 geometry_selected_boost_reason
+```
+
+`v0.32.0-live-geometry-controller` now treats radar/open-arc values as
+diagnostics and low-weight candidate context. The primary geometry comparison is
+short-horizon swept trajectory clearance against inflated body capsules and
+projected head disks. Compact `geometry_top_candidates` records include:
+
+```text
+swept_min_body_clearance
+swept_min_head_clearance
+swept_min_boundary_clearance
+swept_min_total_clearance
+swept_clearance_trend
+swept_collision_imminent
+swept_recovery_score
+radar_open_but_swept_blocked
 ```
 
 `bot_bridge.py` records these fields into compact session telemetry when a decision exists. Several broader strategy/perception fields remain planned until future controller, strategy, perception, or SafetyGate outputs populate them. Examples include:

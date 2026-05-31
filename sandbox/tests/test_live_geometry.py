@@ -11,13 +11,13 @@ from sandbox.bot.perception import (
 from sandbox.vector import Vector2
 
 
-def _state(*, obstacles=None, snakes=None, my_scale=None):
+def _state(*, obstacles=None, snakes=None, my_scale=None, my_angle=0.0, my_speed=20.0):
     return PerceptionState(
         my_id=1,
         my_head=Vector2(0.0, 0.0),
-        my_angle=0.0,
+        my_angle=my_angle,
         my_mass=10.0,
-        my_speed=20.0,
+        my_speed=my_speed,
         my_radius=6.0,
         my_scale=my_scale,
         boundary_distance=3000.0,
@@ -121,8 +121,47 @@ def test_candidate_geometry_is_heading_specific_and_improves_away_from_body():
     away = analyzer.candidate_geometry(perception, math.pi)
 
     assert away.min_projected_body_clearance > toward.min_projected_body_clearance
-    assert away.projected_body_clearance_t10 > away.projected_body_clearance_t1
     assert toward.projected_body_clearance_t10 < toward.projected_body_clearance_t1
+
+
+def test_swept_trajectory_honors_turn_rate_instead_of_instant_reversal():
+    analyzer = LiveGeometryAnalyzer()
+    perception = _state(obstacles=[_body(30.0, 0.0)])
+
+    reversal = analyzer.swept_trajectory_clearance(perception, math.pi)
+
+    assert reversal.samples[0].x > 0.0
+    assert reversal.samples[-1].heading != pytest.approx(math.pi)
+    assert reversal.min_body_clearance < 30.0
+
+
+def test_body_capsules_block_between_sampled_body_points():
+    analyzer = LiveGeometryAnalyzer()
+    perception = _state(
+        obstacles=[
+            _body(100.0, 40.0, radius=8.0, snake_id=2),
+            _body(100.0, -40.0, radius=8.0, snake_id=2),
+        ],
+        my_speed=300.0,
+    )
+
+    forward = analyzer.candidate_geometry(perception, 0.0)
+
+    assert forward.swept_min_body_clearance < 0.0
+    assert forward.reason == "negative_swept_body_clearance"
+
+
+def test_swept_clearance_dominates_radar_open_distance_when_path_is_blocked_late():
+    analyzer = LiveGeometryAnalyzer()
+    perception = _state(obstacles=[_body(90.0, 13.0)], my_speed=300.0)
+
+    forward = analyzer.candidate_geometry(perception, 0.0)
+    turning = analyzer.candidate_geometry(perception, math.pi / 2)
+
+    assert forward.radar_open_distance == pytest.approx(analyzer.RADAR_DISTANCE)
+    assert forward.radar_open_but_swept_blocked is True
+    assert turning.swept_min_total_clearance > forward.swept_min_total_clearance
+    assert turning.score > forward.score
 
 
 def test_candidate_geometry_includes_head_projection_and_does_not_share_clearance():
@@ -148,6 +187,9 @@ def test_live_geometry_controller_records_comparison_telemetry():
     assert telemetry["geometry_selected_heading"] is not None
     assert telemetry["geometry_agrees_with_legacy_final"] in {True, False}
     assert telemetry["geometry_score_delta_vs_legacy_final"] is not None
+    assert telemetry["geometry_swept_selected_min_clearance"] is not None
+    assert telemetry["geometry_swept_score_delta_vs_legacy"] is not None
+    assert telemetry["geometry_radar_clearance_disagreement"] in {True, False}
     assert len(telemetry["geometry_top_candidates"]) == 3
     assert "radar_open_distance" in telemetry["geometry_top_candidates"][0]
-
+    assert "swept_min_total_clearance" in telemetry["geometry_top_candidates"][0]
