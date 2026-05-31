@@ -1,4 +1,5 @@
 import math
+from contextlib import contextmanager
 import pytest
 from sandbox.vector import Vector2
 from sandbox.snake import Snake
@@ -10,6 +11,28 @@ from sandbox.bot.steering import Steering
 from sandbox.bot.controller import BotController
 from sandbox.bot.safety_gate import SafetyGate
 from sandbox.bot.unified_heading_scorer import HeadingScore, UnifiedHeadingChoice
+
+
+@contextmanager
+def legacy_controller_path():
+    old_geometry = Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED
+    old_legacy = Config.LEGACY_CONTROLLER_TELEMETRY_ENABLED
+    Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = False
+    Config.LEGACY_CONTROLLER_TELEMETRY_ENABLED = True
+    try:
+        yield
+    finally:
+        Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = old_geometry
+        Config.LEGACY_CONTROLLER_TELEMETRY_ENABLED = old_legacy
+
+
+@pytest.fixture(autouse=True)
+def restore_controller_flags():
+    old_geometry = Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED
+    old_legacy = Config.LEGACY_CONTROLLER_TELEMETRY_ENABLED
+    yield
+    Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = old_geometry
+    Config.LEGACY_CONTROLLER_TELEMETRY_ENABLED = old_legacy
 
 def test_perception_includes_snake_state():
     s = Snake(1, 100, 200, 1.5)
@@ -408,29 +431,30 @@ def test_controller_returns_action_no_boost():
 
 
 def test_controller_applies_safety_gate_to_live_action():
-    s = Snake(1, 0, 0, 0)
-    s.speed = Config.BASE_SPEED
-    food = FoodItem(100, 0, 5.0)
-    enemy = Snake(2, 130, 140, -math.pi / 2)
-    enemy.speed = Config.BASE_SPEED
-    enemy.segments = []
+    with legacy_controller_path():
+        s = Snake(1, 0, 0, 0)
+        s.speed = Config.BASE_SPEED
+        food = FoodItem(100, 0, 5.0)
+        enemy = Snake(2, 130, 140, -math.pi / 2)
+        enemy.speed = Config.BASE_SPEED
+        enemy.segments = []
 
-    controller = BotController(s)
-    action = controller.update([s, enemy], [food])
+        controller = BotController(s)
+        action = controller.update([s, enemy], [food])
 
-    assert action.target_angle != pytest.approx(0.0)
-    assert s.target_angle == pytest.approx(action.target_angle)
-    assert controller.last_decision is not None
-    assert controller.last_decision["requested_heading"] == pytest.approx(0.0)
-    assert controller.last_decision["final_heading"] == pytest.approx(action.target_angle)
-    assert controller.last_decision["safety_gate_overridden"] is True
-    assert controller.last_decision["safety_gate_reason"] == "enemy_head_intercept"
-    assert controller.last_decision["requested_heading_quality"] is not None
-    assert controller.last_decision["final_heading_quality"] is not None
-    assert controller.last_decision["safetygate_fallback_quality"] is not None
-    assert controller.last_decision["fallback_materially_safer"] is not None
-    assert controller.last_decision["nearest_head_clearance"] is not None
-    assert not action.boost
+        assert action.target_angle != pytest.approx(0.0)
+        assert s.target_angle == pytest.approx(action.target_angle)
+        assert controller.last_decision is not None
+        assert controller.last_decision["requested_heading"] == pytest.approx(0.0)
+        assert controller.last_decision["final_heading"] == pytest.approx(action.target_angle)
+        assert controller.last_decision["safety_gate_overridden"] is True
+        assert controller.last_decision["safety_gate_reason"] == "enemy_head_intercept"
+        assert controller.last_decision["requested_heading_quality"] is not None
+        assert controller.last_decision["final_heading_quality"] is not None
+        assert controller.last_decision["safetygate_fallback_quality"] is not None
+        assert controller.last_decision["fallback_materially_safer"] is not None
+        assert controller.last_decision["nearest_head_clearance"] is not None
+        assert not action.boost
 
 
 def test_controller_decision_includes_safetygate_quality_without_override():
@@ -624,6 +648,7 @@ class _FixedUnifiedScorer:
 
 
 def test_projected_collision_chain_increments_and_resets():
+    Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = False
     s = Snake(1, 0, 0, 0)
     controller = BotController(s)
     controller.strategy = _FixedStrategy()
@@ -645,6 +670,7 @@ def test_projected_collision_chain_increments_and_resets():
 
 
 def test_tactical_collision_chain_increments_and_resets():
+    Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = False
     s = Snake(1, 0, 0, 0)
     controller = BotController(s)
     controller.strategy = _FixedStrategy()
@@ -667,6 +693,7 @@ def test_tactical_collision_chain_increments_and_resets():
 
 
 def _shadow_abort_controller(telemetry, initial_chain=None):
+    Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = False
     s = Snake(1, 0, 0, 0)
     controller = BotController(s)
     controller.strategy = _FixedShadowStrategy()
@@ -779,6 +806,7 @@ def test_shadow_target_does_not_abort_when_clearance_and_risk_are_safe():
 
 
 def test_shadow_abort_cooldown_prevents_immediate_shadow_reentry():
+    Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = False
     s = Snake(1, 0, 0, 0)
     controller = BotController(s)
     controller.strategy = _FixedShadowStrategy()
@@ -808,6 +836,7 @@ def test_shadow_abort_cooldown_prevents_immediate_shadow_reentry():
 
 
 def _unified_override_controller(*, safety_reasons=None, telemetry=None, scorer=None, final_boost=False):
+    Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = False
     s = Snake(1, 0, 0, 0)
     controller = BotController(s)
     controller.strategy = _FixedStrategy()
@@ -1080,6 +1109,7 @@ def test_missing_scale_body_data_does_not_crash_telemetry():
 
 
 def test_controller_requests_escape_boost_for_clear_pressure_lane():
+    Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = False
     class PressureEscapeStrategy:
         def decide(self, perception_state):
             return StrategyResult(
@@ -1111,6 +1141,7 @@ def test_controller_requests_escape_boost_for_clear_pressure_lane():
 
 
 def test_controller_does_not_boost_into_dense_pressure_pocket():
+    Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = False
     class PressureEscapeStrategy:
         def decide(self, perception_state):
             return StrategyResult(
@@ -1136,6 +1167,7 @@ def test_controller_does_not_boost_into_dense_pressure_pocket():
 
 
 def test_controller_blocks_dense_multi_snake_pressure_boost_even_in_clear_lane():
+    Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = False
     class PressureEscapeStrategy:
         def decide(self, perception_state):
             return StrategyResult(
@@ -1171,6 +1203,7 @@ def test_controller_blocks_dense_multi_snake_pressure_boost_even_in_clear_lane()
 
 
 def test_controller_limits_escape_boost_to_short_burst():
+    Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = False
     class PressureEscapeStrategy:
         def decide(self, perception_state):
             return StrategyResult(
@@ -1235,6 +1268,7 @@ def test_strategy_does_not_attack_when_enemy_is_too_close():
 
 
 def test_controller_does_not_boost_for_pressure_attack_lane():
+    Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = False
     class PressureAttackStrategy:
         def decide(self, perception_state):
             return StrategyResult(

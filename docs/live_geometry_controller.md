@@ -2,18 +2,30 @@
 
 ## Purpose
 
-`v0.32.0-live-geometry-controller` starts moving the bot away from repeated
+`v0.32.0-live-geometry-controller` moved the bot away from repeated
 death-by-death cascade patches and toward a geometry-first, scorer-first control
-model.
+model. `v0.33.0-geometry-foundation-controller` makes that geometry foundation
+the active default heading controller.
 
-The current production path remains:
+The legacy path was:
 
 ```text
 Strategy -> Steering -> SafetyGate -> emergency UnifiedHeadingScorer override
 ```
 
-This milestone adds telemetry-only comparison from a new geometry controller.
-It does not replace the legacy path and does not change boost authority.
+That path is now retained for comparison telemetry when
+`LEGACY_CONTROLLER_TELEMETRY_ENABLED` is true. The active path is:
+
+```text
+PerceptionState
+-> GeometryFoundationController
+-> swept trajectory survival scoring
+-> intent bias
+-> safety invariant check
+-> Action
+```
+
+Boost policy remains conservative and still uses existing boost safety checks.
 
 ## Prior-Art Concepts Used
 
@@ -60,6 +72,14 @@ Implemented in `sandbox/bot/live_geometry.py`:
 - `LiveGeometryChoice`
 - `LiveGeometryAnalyzer`
 - `LiveGeometryController`
+
+`v0.33.0` adds `sandbox/bot/geometry_foundation_controller.py`:
+
+- `IntentContext`
+- `TrajectoryCandidate`
+- `GeometryDecision`
+- `SafetyInvariantResult`
+- `GeometryFoundationController`
 
 ## Geometry Features
 
@@ -157,26 +177,65 @@ geometry_selected_boost_allowed
 geometry_selected_boost_reason
 ```
 
+Active geometry foundation telemetry:
+
+```text
+controller_architecture
+geometry_foundation_enabled
+geometry_foundation_selected_heading
+geometry_foundation_selected_score
+geometry_foundation_selected_reason
+geometry_foundation_survival_score
+geometry_foundation_intent_score
+geometry_foundation_turn_cost_score
+geometry_foundation_min_body_clearance
+geometry_foundation_min_head_clearance
+geometry_foundation_min_boundary_clearance
+geometry_foundation_min_total_clearance
+geometry_foundation_clearance_trend
+geometry_foundation_collision_imminent
+geometry_foundation_top_candidates
+geometry_foundation_rejected_count
+geometry_foundation_post_invariant_heading
+geometry_foundation_invariant_overridden
+geometry_foundation_invariant_reason
+geometry_foundation_fallback_materially_safer
+legacy_controller_enabled_for_telemetry
+legacy_strategy_mode
+legacy_requested_heading
+legacy_final_heading
+legacy_safety_gate_reason
+geometry_vs_legacy_heading_delta
+geometry_vs_legacy_score_delta
+```
+
 ## Rollout Phases
 
 1. Telemetry-only geometry comparison.
 2. Live validation against death recordings and normal cruising recordings.
 3. Use geometry features inside `UnifiedHeadingScorer`.
-4. Move normal heading authority to scorer-first selection.
-5. Demote `SafetyGate` to invariant enforcement and diagnostics.
+4. Move normal heading authority to geometry foundation selection.
+5. Demote `SafetyGate` to invariant enforcement, diagnostics, and legacy
+   comparison.
 6. Delete or demote legacy cascade branches only after telemetry proves parity or
    improvement.
 
 ## Default Authority State
 
-Geometry controller authority is default-off. The current implementation records:
+The old telemetry-only geometry controller still records:
 
 ```text
 geometry_controller_authority_enabled = false
 ```
 
-No heading or boost command is changed by the geometry controller in this
-milestone.
+The active geometry foundation controller is enabled by default through:
+
+```text
+GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = true
+```
+
+When enabled, StrategyMode, shadow_target, recover_after_pressure, and the
+legacy SafetyGate fallback no longer own the live heading decision.
 
 ## Non-Goals
 

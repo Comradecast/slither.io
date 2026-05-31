@@ -388,6 +388,31 @@ def _compact_geometry_candidates(candidates: object) -> list[dict[str, object]]:
     return compact_candidates
 
 
+def _compact_geometry_foundation_candidates(candidates: object) -> list[dict[str, object]]:
+    if not isinstance(candidates, list):
+        return []
+    compact_candidates = []
+    for candidate in candidates[:5]:
+        if not isinstance(candidate, dict):
+            continue
+        compact_candidates.append({
+            "heading": candidate.get("heading"),
+            "boost": candidate.get("boost"),
+            "min_body_clearance": candidate.get("min_body_clearance"),
+            "min_head_clearance": candidate.get("min_head_clearance"),
+            "min_boundary_clearance": candidate.get("min_boundary_clearance"),
+            "min_total_clearance": candidate.get("min_total_clearance"),
+            "clearance_trend": candidate.get("clearance_trend"),
+            "collision_imminent": candidate.get("collision_imminent"),
+            "survival_score": candidate.get("survival_score"),
+            "intent_score": candidate.get("intent_score"),
+            "turn_cost_score": candidate.get("turn_cost_score"),
+            "total_score": candidate.get("total_score"),
+            "rejection_reason": candidate.get("rejection_reason"),
+        })
+    return compact_candidates
+
+
 def _dict_get(value: object, key: str) -> object | None:
     return value.get(key) if isinstance(value, dict) else None
 
@@ -422,6 +447,35 @@ def _build_compact_record(
         "mass": my_snake.get("mass"),
         "speed": my_snake.get("speed"),
         "strategy_mode": decision.get("strategy_mode") if isinstance(decision, dict) else None,
+        "controller_architecture": decision.get("controller_architecture") if isinstance(decision, dict) else None,
+        "geometry_foundation_enabled": decision.get("geometry_foundation_enabled") if isinstance(decision, dict) else None,
+        "geometry_foundation_selected_heading": decision.get("geometry_foundation_selected_heading") if isinstance(decision, dict) else None,
+        "geometry_foundation_selected_score": decision.get("geometry_foundation_selected_score") if isinstance(decision, dict) else None,
+        "geometry_foundation_selected_reason": decision.get("geometry_foundation_selected_reason") if isinstance(decision, dict) else None,
+        "geometry_foundation_survival_score": decision.get("geometry_foundation_survival_score") if isinstance(decision, dict) else None,
+        "geometry_foundation_intent_score": decision.get("geometry_foundation_intent_score") if isinstance(decision, dict) else None,
+        "geometry_foundation_turn_cost_score": decision.get("geometry_foundation_turn_cost_score") if isinstance(decision, dict) else None,
+        "geometry_foundation_min_body_clearance": decision.get("geometry_foundation_min_body_clearance") if isinstance(decision, dict) else None,
+        "geometry_foundation_min_head_clearance": decision.get("geometry_foundation_min_head_clearance") if isinstance(decision, dict) else None,
+        "geometry_foundation_min_boundary_clearance": decision.get("geometry_foundation_min_boundary_clearance") if isinstance(decision, dict) else None,
+        "geometry_foundation_min_total_clearance": decision.get("geometry_foundation_min_total_clearance") if isinstance(decision, dict) else None,
+        "geometry_foundation_clearance_trend": decision.get("geometry_foundation_clearance_trend") if isinstance(decision, dict) else None,
+        "geometry_foundation_collision_imminent": decision.get("geometry_foundation_collision_imminent") if isinstance(decision, dict) else None,
+        "geometry_foundation_top_candidates": _compact_geometry_foundation_candidates(
+            decision.get("geometry_foundation_top_candidates") if isinstance(decision, dict) else None
+        ),
+        "geometry_foundation_rejected_count": decision.get("geometry_foundation_rejected_count") if isinstance(decision, dict) else None,
+        "geometry_foundation_post_invariant_heading": decision.get("geometry_foundation_post_invariant_heading") if isinstance(decision, dict) else None,
+        "geometry_foundation_invariant_overridden": decision.get("geometry_foundation_invariant_overridden") if isinstance(decision, dict) else None,
+        "geometry_foundation_invariant_reason": decision.get("geometry_foundation_invariant_reason") if isinstance(decision, dict) else None,
+        "geometry_foundation_fallback_materially_safer": decision.get("geometry_foundation_fallback_materially_safer") if isinstance(decision, dict) else None,
+        "legacy_controller_enabled_for_telemetry": decision.get("legacy_controller_enabled_for_telemetry") if isinstance(decision, dict) else None,
+        "legacy_strategy_mode": decision.get("legacy_strategy_mode") if isinstance(decision, dict) else None,
+        "legacy_requested_heading": decision.get("legacy_requested_heading") if isinstance(decision, dict) else None,
+        "legacy_final_heading": decision.get("legacy_final_heading") if isinstance(decision, dict) else None,
+        "legacy_safety_gate_reason": decision.get("legacy_safety_gate_reason") if isinstance(decision, dict) else None,
+        "geometry_vs_legacy_heading_delta": decision.get("geometry_vs_legacy_heading_delta") if isinstance(decision, dict) else None,
+        "geometry_vs_legacy_score_delta": decision.get("geometry_vs_legacy_score_delta") if isinstance(decision, dict) else None,
         "defensive_reason": decision.get("defensive_reason") if isinstance(decision, dict) else None,
         "requested_heading": decision.get("requested_heading") if isinstance(decision, dict) else None,
         "final_heading": decision.get("final_heading") if isinstance(decision, dict) else None,

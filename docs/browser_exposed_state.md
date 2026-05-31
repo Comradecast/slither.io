@@ -209,6 +209,58 @@ recent_missing_threat_count
 reacquired_threat_count
 ```
 
+`v0.33.0-geometry-foundation-controller` makes geometry foundation the active
+heading architecture. The legacy Strategy/SafetyGate/UnifiedScorer cascade is
+retained only for comparison telemetry when enabled:
+
+```text
+controller_architecture
+geometry_foundation_enabled
+geometry_foundation_selected_heading
+geometry_foundation_selected_score
+geometry_foundation_selected_reason
+geometry_foundation_survival_score
+geometry_foundation_intent_score
+geometry_foundation_turn_cost_score
+geometry_foundation_min_body_clearance
+geometry_foundation_min_head_clearance
+geometry_foundation_min_boundary_clearance
+geometry_foundation_min_total_clearance
+geometry_foundation_clearance_trend
+geometry_foundation_collision_imminent
+geometry_foundation_top_candidates
+geometry_foundation_rejected_count
+geometry_foundation_post_invariant_heading
+geometry_foundation_invariant_overridden
+geometry_foundation_invariant_reason
+geometry_foundation_fallback_materially_safer
+legacy_controller_enabled_for_telemetry
+legacy_strategy_mode
+legacy_requested_heading
+legacy_final_heading
+legacy_safety_gate_reason
+geometry_vs_legacy_heading_delta
+geometry_vs_legacy_score_delta
+```
+
+Compact `geometry_foundation_top_candidates` records are capped and include:
+
+```text
+heading
+boost
+min_body_clearance
+min_head_clearance
+min_boundary_clearance
+min_total_clearance
+clearance_trend
+collision_imminent
+survival_score
+intent_score
+turn_cost_score
+total_score
+rejection_reason
+```
+
 `v0.32.0-live-geometry-controller` also adds telemetry-only geometry comparison
 fields. These do not change heading or boost authority:
 

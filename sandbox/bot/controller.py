@@ -7,6 +7,7 @@ from sandbox.bot.perception import Perception
 from sandbox.bot.safety_gate import SafetyGate
 from sandbox.bot.steering import Steering
 from sandbox.bot.strategy import Strategy, StrategyMode, StrategyResult
+from sandbox.bot.geometry_foundation_controller import GeometryFoundationController
 from sandbox.bot.live_geometry import LiveGeometryController
 from sandbox.bot.unified_heading_scorer import HeadingScore, UnifiedHeadingScorer
 from sandbox.config import Config
@@ -59,6 +60,7 @@ class BotController:
         self.safety_gate = SafetyGate()
         self.unified_heading_scorer = UnifiedHeadingScorer()
         self.live_geometry_controller = LiveGeometryController()
+        self.geometry_foundation_controller = GeometryFoundationController()
         self.last_decision: dict | None = None
         self._escape_boost_frames = 0
         self._escape_boost_cooldown = 0
@@ -72,6 +74,9 @@ class BotController:
             return BotAction(target_angle=self.snake.angle, boost=False)
 
         perception_state = self.perception.build(self.snake, snakes, food_items)
+        if Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED:
+            return self._update_geometry_foundation(perception_state, tick=tick)
+
         strategy_result = self.strategy.decide(perception_state)
         shadow_abort_active = False
         shadow_abort_reason = None
@@ -248,6 +253,174 @@ class BotController:
         if self._shadow_abort_cooldown_remaining > 0 and abort_reason is None:
             self._shadow_abort_cooldown_remaining -= 1
         return action
+
+    def _update_geometry_foundation(self, perception_state, tick: int = 0) -> BotAction:
+        intent = self.geometry_foundation_controller.derive_intent_context(perception_state)
+        geometry_decision = self.geometry_foundation_controller.decide(perception_state, intent)
+        invariant = self.geometry_foundation_controller.final_safety_invariant_check(
+            perception_state,
+            geometry_decision,
+        )
+        action = BotAction(target_angle=invariant.heading, boost=invariant.boost)
+        self._update_escape_boost_state(action.boost, geometry_decision.boost)
+        legacy_telemetry = (
+            self._legacy_controller_comparison(perception_state)
+            if Config.LEGACY_CONTROLLER_TELEMETRY_ENABLED
+            else {}
+        )
+        foundation_telemetry = self.geometry_foundation_controller.telemetry(
+            geometry_decision,
+            invariant,
+            legacy_telemetry=legacy_telemetry,
+        )
+        self.last_decision = {
+            "controller_architecture": "geometry_foundation",
+            "strategy_mode": legacy_telemetry.get("legacy_strategy_mode"),
+            "defensive_reason": legacy_telemetry.get("legacy_defensive_reason"),
+            "target_position": legacy_telemetry.get("legacy_target_position"),
+            "requested_heading": geometry_decision.heading,
+            "final_heading": action.target_angle,
+            "requested_boost": geometry_decision.boost,
+            "final_boost": action.boost,
+            "safety_gate_overridden": invariant.overridden,
+            "safety_gate_reason": invariant.reason or "none",
+            "active_threat_count": perception_state.active_threat_count,
+            "visible_food_count": len(perception_state.visible_food),
+            "visible_snake_count": len(perception_state.visible_snakes),
+            "closing_threat_count": perception_state.closing_threat_count,
+            "persistent_threat_count": perception_state.persistent_threat_count,
+            "recent_missing_threat_count": perception_state.recent_missing_threat_count,
+            "reacquired_threat_count": perception_state.reacquired_threat_count,
+            "shadow_target_id": legacy_telemetry.get("shadow_target_id"),
+            "shadow_distance_error": legacy_telemetry.get("shadow_distance_error"),
+            "shadow_target_heading": legacy_telemetry.get("shadow_target_heading"),
+            "shadow_target_boosting": legacy_telemetry.get("shadow_target_boosting"),
+            "shadow_requested_boost": legacy_telemetry.get("shadow_requested_boost"),
+        }
+        self.last_decision.update(legacy_telemetry)
+        self.last_decision.update(foundation_telemetry)
+
+        if self.logger:
+            nearest_food_dist = perception_state.visible_food[0].distance if perception_state.visible_food else None
+            self.logger.log_decision(
+                tick=tick,
+                snake_id=self.snake.id,
+                pos_x=self.snake.pos.x,
+                pos_y=self.snake.pos.y,
+                mass=self.snake.mass,
+                heading=self.snake.angle,
+                strategy_mode="geometry_foundation",
+                target_pos_x=intent.target_x,
+                target_pos_y=intent.target_y,
+                steering_heading=geometry_decision.heading,
+                final_heading=action.target_angle,
+                boost=action.boost,
+                safety_gate_overridden=invariant.overridden,
+                safety_gate_reason=invariant.reason or "none",
+                nearest_food_distance=nearest_food_dist,
+                boundary_distance=perception_state.boundary_distance,
+                nearest_threat_distance=perception_state.nearest_threat.distance if perception_state.nearest_threat else None,
+                nearest_threat_score=perception_state.nearest_threat.score if perception_state.nearest_threat else None,
+                nearest_threat_position_x=perception_state.nearest_threat.pos.x if perception_state.nearest_threat else None,
+                nearest_threat_position_y=perception_state.nearest_threat.pos.y if perception_state.nearest_threat else None,
+                highest_threat_score=perception_state.highest_threat.score if perception_state.highest_threat else None,
+                highest_threat_distance=perception_state.highest_threat.distance if perception_state.highest_threat else None,
+                highest_threat_angle=perception_state.highest_threat.angle_diff if perception_state.highest_threat else None,
+                highest_threat_in_forward_cone=perception_state.highest_threat.in_forward_cone if perception_state.highest_threat else None,
+                defensive_reason=intent.reason,
+                active_threat_count=perception_state.active_threat_count,
+            )
+
+        if self.metrics:
+            self.metrics.record_decision()
+
+        self.snake.target_angle = action.target_angle
+        self.snake.boosting = action.boost
+        return action
+
+    def _legacy_controller_comparison(self, perception_state) -> dict[str, object]:
+        strategy_result = self.strategy.decide(perception_state)
+        steering_result = self.steering.compute(strategy_result, perception_state)
+        shadow_id = (
+            strategy_result.shadow_target_id
+            if strategy_result.mode == StrategyMode.SHADOW_TARGET
+            else None
+        )
+        requested_boost = strategy_result.request_boost
+        if not requested_boost:
+            requested_boost = self._should_request_escape_boost(
+                strategy_result,
+                perception_state,
+                steering_result.heading,
+            )
+        safe_heading, safe_boost, gate_overridden, gate_reason = self.safety_gate.filter_action(
+            perception_state,
+            steering_result.heading,
+            requested_boost,
+            boost_max_turn_delta=math.pi / 2 if requested_boost else math.pi / 3,
+            shadow_target_id=shadow_id,
+        )
+        self._update_collision_chain_state(gate_reason)
+        gate_telemetry = dict(getattr(self.safety_gate, "last_telemetry", {}) or {})
+        gate_telemetry["projected_collision_chain_length"] = self._projected_collision_chain_length
+        gate_telemetry["tactical_collision_chain_length"] = self._tactical_collision_chain_length
+        gate_telemetry["shadow_abort_projected_chain_threshold"] = (
+            self.SHADOW_ABORT_PROJECTED_CHAIN_FRAMES
+        )
+        gate_telemetry["shadow_abort_high_risk_projected_chain_threshold"] = (
+            self.SHADOW_ABORT_HIGH_RISK_PROJECTED_CHAIN_FRAMES
+        )
+        gate_telemetry["shadow_abort_trigger_chain_length"] = None
+        abort_reason = self._shadow_abort_reason(strategy_result, gate_telemetry)
+        if abort_reason is not None:
+            self._shadow_abort_cooldown_remaining = self.SHADOW_ABORT_COOLDOWN_FRAMES
+            gate_telemetry["shadow_abort_trigger_chain_length"] = (
+                self._projected_collision_chain_length
+            )
+        gate_telemetry["shadow_abort_active"] = abort_reason is not None
+        gate_telemetry["shadow_abort_reason"] = abort_reason
+        gate_telemetry["shadow_abort_cooldown_remaining"] = self._shadow_abort_cooldown_remaining
+        scorer_telemetry = self._unified_scorer_telemetry(
+            perception_state,
+            requested_heading=steering_result.heading,
+            final_heading=safe_heading,
+            projected_collision_chain_length=self._projected_collision_chain_length,
+            tactical_collision_chain_length=self._tactical_collision_chain_length,
+            gate_telemetry=gate_telemetry,
+            safety_gate_reason=gate_reason,
+        )
+        geometry_telemetry = self.live_geometry_controller.telemetry(
+            perception_state,
+            requested_heading=steering_result.heading,
+            legacy_final_heading=safe_heading,
+            unified_selected_heading=scorer_telemetry.get("unified_scorer_selected_heading"),
+            requested_boost=requested_boost,
+        )
+        return {
+            "legacy_controller_enabled_for_telemetry": True,
+            "legacy_strategy_mode": strategy_result.mode.value,
+            "legacy_defensive_reason": strategy_result.defensive_reason,
+            "legacy_target_position": {
+                "x": strategy_result.target_pos.x,
+                "y": strategy_result.target_pos.y,
+            } if strategy_result.target_pos else None,
+            "legacy_requested_heading": steering_result.heading,
+            "legacy_final_heading": safe_heading,
+            "legacy_requested_boost": requested_boost,
+            "legacy_final_boost": safe_boost,
+            "legacy_safety_gate_reason": gate_reason,
+            "legacy_safety_gate_overridden": gate_overridden,
+            "legacy_geometry_selected_score": geometry_telemetry.get("geometry_selected_score"),
+            "legacy_would_have_died_score": gate_telemetry.get("requested_heading_risk"),
+            "shadow_target_id": strategy_result.shadow_target_id,
+            "shadow_distance_error": strategy_result.shadow_distance_error,
+            "shadow_target_heading": strategy_result.shadow_target_heading,
+            "shadow_target_boosting": strategy_result.shadow_target_boosting,
+            "shadow_requested_boost": strategy_result.shadow_requested_boost,
+            **gate_telemetry,
+            **scorer_telemetry,
+            **geometry_telemetry,
+        }
 
     def _should_request_escape_boost(
         self,

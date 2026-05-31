@@ -222,6 +222,54 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
         raw_data={"my_snake": {"id": 1}, "snakes": [], "foods": []},
         decision={
             "nearest_head_clearance": 18.0,
+            "controller_architecture": "geometry_foundation",
+            "geometry_foundation_enabled": True,
+            "geometry_foundation_selected_heading": 1.25,
+            "geometry_foundation_selected_score": 900.0,
+            "geometry_foundation_selected_reason": "survive",
+            "geometry_foundation_survival_score": 820.0,
+            "geometry_foundation_intent_score": 40.0,
+            "geometry_foundation_turn_cost_score": -10.0,
+            "geometry_foundation_min_body_clearance": 42.0,
+            "geometry_foundation_min_head_clearance": 64.0,
+            "geometry_foundation_min_boundary_clearance": 1500.0,
+            "geometry_foundation_min_total_clearance": 42.0,
+            "geometry_foundation_clearance_trend": 8.0,
+            "geometry_foundation_collision_imminent": False,
+            "geometry_foundation_rejected_count": 1,
+            "geometry_foundation_post_invariant_heading": 1.25,
+            "geometry_foundation_invariant_overridden": False,
+            "geometry_foundation_invariant_reason": None,
+            "geometry_foundation_fallback_materially_safer": False,
+            "legacy_controller_enabled_for_telemetry": True,
+            "legacy_strategy_mode": "shadow_target",
+            "legacy_requested_heading": 0.25,
+            "legacy_final_heading": 0.5,
+            "legacy_safety_gate_reason": "projected_collision",
+            "geometry_vs_legacy_heading_delta": 0.75,
+            "geometry_vs_legacy_score_delta": 180.0,
+            "geometry_foundation_top_candidates": [
+                {
+                    "heading": 1.25,
+                    "boost": False,
+                    "min_body_clearance": 42.0,
+                    "min_head_clearance": 64.0,
+                    "min_boundary_clearance": 1500.0,
+                    "min_total_clearance": 42.0,
+                    "clearance_trend": 8.0,
+                    "collision_imminent": False,
+                    "survival_score": 820.0,
+                    "intent_score": 40.0,
+                    "turn_cost_score": -10.0,
+                    "total_score": 900.0,
+                    "rejection_reason": None,
+                },
+                {"heading": 0.0},
+                {"heading": 0.5},
+                {"heading": 1.0},
+                {"heading": 1.5},
+                {"heading": 2.0},
+            ],
             "requested_heading_risk": 1.5,
             "final_heading_risk": 0.25,
             "fallback_materially_safer": False,
@@ -350,6 +398,23 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     )
 
     assert record["nearest_head_clearance"] == 18.0
+    assert record["controller_architecture"] == "geometry_foundation"
+    assert record["geometry_foundation_enabled"] is True
+    assert record["geometry_foundation_selected_heading"] == 1.25
+    assert record["geometry_foundation_selected_score"] == 900.0
+    assert record["geometry_foundation_min_total_clearance"] == 42.0
+    assert record["geometry_foundation_collision_imminent"] is False
+    assert record["geometry_foundation_rejected_count"] == 1
+    assert record["geometry_foundation_post_invariant_heading"] == 1.25
+    assert record["geometry_foundation_invariant_overridden"] is False
+    assert record["geometry_foundation_fallback_materially_safer"] is False
+    assert record["legacy_controller_enabled_for_telemetry"] is True
+    assert record["legacy_strategy_mode"] == "shadow_target"
+    assert record["legacy_safety_gate_reason"] == "projected_collision"
+    assert record["geometry_vs_legacy_heading_delta"] == 0.75
+    assert record["geometry_vs_legacy_score_delta"] == 180.0
+    assert len(record["geometry_foundation_top_candidates"]) == 5
+    assert record["geometry_foundation_top_candidates"][0]["min_total_clearance"] == 42.0
     assert record["requested_heading_risk"] == 1.5
     assert record["final_heading_risk"] == 0.25
     assert record["fallback_materially_safer"] is False
