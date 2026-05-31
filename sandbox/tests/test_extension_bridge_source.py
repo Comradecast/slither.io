@@ -250,6 +250,49 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
             "unified_scorer_projected_body_clearance_improvement": 3.25,
             "unified_scorer_negative_clearance_score_margin": 20.0,
             "unified_scorer_min_projected_clearance_improvement": 1.5,
+            "legacy_requested_heading": 0.25,
+            "legacy_final_heading": 0.5,
+            "geometry_controller_authority_enabled": False,
+            "geometry_selected_heading": 1.25,
+            "geometry_selected_score": 720.0,
+            "geometry_agrees_with_legacy_final": False,
+            "geometry_score_delta_vs_legacy_final": 80.0,
+            "geometry_selected_reason": "radar_body",
+            "nearest_scale_body_clearance": 12.0,
+            "nearest_scale_head_clearance": 18.0,
+            "scale_body_clearance_delta_vs_current": -3.0,
+            "scale_head_clearance_delta_vs_current": -2.0,
+            "geometry_open_sector_count": 20,
+            "geometry_blocked_sector_count": 12,
+            "geometry_open_fraction": 0.625,
+            "geometry_surround_pressure": 0.375,
+            "geometry_largest_open_arc_deg": 180.0,
+            "geometry_largest_open_arc_center": 1.0,
+            "geometry_current_heading_in_open_arc": True,
+            "geometry_requested_heading_in_open_arc": True,
+            "geometry_final_heading_in_open_arc": False,
+            "geometry_radar_open_distance_selected": 900.0,
+            "geometry_radar_open_distance_requested": 300.0,
+            "geometry_radar_open_distance_final": 450.0,
+            "geometry_radar_best_heading": 1.25,
+            "geometry_radar_best_open_distance": 900.0,
+            "geometry_selected_boost_allowed": False,
+            "geometry_selected_boost_reason": "not_requested",
+            "geometry_top_candidates": [
+                {
+                    "heading": 1.25,
+                    "score": 720.0,
+                    "reason": "radar_body",
+                    "min_projected_body_clearance": 42.0,
+                    "min_projected_head_clearance": 64.0,
+                    "clearance_trend": 8.0,
+                    "radar_open_distance": 900.0,
+                    "angular_sector_blocked": False,
+                    "open_arc_alignment_score": 0.9,
+                    "boundary_forward_distance": 1500.0,
+                    "turn_cost": 0.2,
+                },
+            ],
             "unified_scorer_candidate_count": 35,
             "unified_scorer_heading_span": 6.08,
             "unified_scorer_top_heading_span": 1.57,
@@ -317,6 +360,35 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["unified_scorer_projected_body_clearance_improvement"] == 3.25
     assert record["unified_scorer_negative_clearance_score_margin"] == 20.0
     assert record["unified_scorer_min_projected_clearance_improvement"] == 1.5
+    assert record["legacy_requested_heading"] == 0.25
+    assert record["legacy_final_heading"] == 0.5
+    assert record["geometry_controller_authority_enabled"] is False
+    assert record["geometry_selected_heading"] == 1.25
+    assert record["geometry_selected_score"] == 720.0
+    assert record["geometry_agrees_with_legacy_final"] is False
+    assert record["geometry_score_delta_vs_legacy_final"] == 80.0
+    assert record["geometry_selected_reason"] == "radar_body"
+    assert record["nearest_scale_body_clearance"] == 12.0
+    assert record["nearest_scale_head_clearance"] == 18.0
+    assert record["scale_body_clearance_delta_vs_current"] == -3.0
+    assert record["scale_head_clearance_delta_vs_current"] == -2.0
+    assert record["geometry_open_sector_count"] == 20
+    assert record["geometry_blocked_sector_count"] == 12
+    assert record["geometry_open_fraction"] == 0.625
+    assert record["geometry_surround_pressure"] == 0.375
+    assert record["geometry_largest_open_arc_deg"] == 180.0
+    assert record["geometry_largest_open_arc_center"] == 1.0
+    assert record["geometry_current_heading_in_open_arc"] is True
+    assert record["geometry_requested_heading_in_open_arc"] is True
+    assert record["geometry_final_heading_in_open_arc"] is False
+    assert record["geometry_radar_open_distance_selected"] == 900.0
+    assert record["geometry_radar_open_distance_requested"] == 300.0
+    assert record["geometry_radar_open_distance_final"] == 450.0
+    assert record["geometry_radar_best_heading"] == 1.25
+    assert record["geometry_radar_best_open_distance"] == 900.0
+    assert record["geometry_selected_boost_allowed"] is False
+    assert record["geometry_selected_boost_reason"] == "not_requested"
+    assert record["geometry_top_candidates"][0]["radar_open_distance"] == 900.0
     assert record["unified_scorer_candidate_count"] == 35
     assert record["unified_scorer_heading_span"] == 6.08
     assert record["unified_scorer_top_heading_span"] == 1.57
@@ -394,6 +466,10 @@ def test_compact_record_missing_quality_objects_keeps_flattened_keys_null():
     assert record["unified_scorer_projected_body_clearance_improvement"] is None
     assert record["unified_scorer_negative_clearance_score_margin"] is None
     assert record["unified_scorer_min_projected_clearance_improvement"] is None
+    assert record["geometry_selected_heading"] is None
+    assert record["geometry_top_candidates"] == []
+    assert record["nearest_scale_body_clearance"] is None
+    assert record["geometry_selected_boost_reason"] is None
     assert record["unified_scorer_candidate_count"] is None
     assert record["unified_scorer_heading_span"] is None
     assert record["unified_scorer_top_heading_span"] is None

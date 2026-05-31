@@ -27,6 +27,7 @@ class PerceivedSnake:
     heading: float = 0.0
     wanted_heading: float | None = None
     velocity: Vector2 | None = None
+    scale: float | None = None
     persistent_frames: int = 1
     missing_frames: int = 0
     reacquired: bool = False
@@ -53,6 +54,7 @@ class PerceivedObstacle:
     source_id: int
     distance: float
     radius: float
+    scale: float | None = None
 
 
 @dataclass
@@ -85,6 +87,7 @@ class PerceptionState:
     my_speed: float
     my_radius: float
     boundary_distance: float
+    my_scale: float | None = None
     visible_food: list[PerceivedFood] = field(default_factory=list)
     visible_snakes: list[PerceivedSnake] = field(default_factory=list)
     nearest_threat: PerceivedThreat | None = None
@@ -191,6 +194,7 @@ class Perception:
                     heading=enemy_heading,
                     wanted_heading=enemy_wanted_heading,
                     velocity=snake_memory.velocity,
+                    scale=getattr(s, "scale", None),
                     persistent_frames=snake_memory.persistent_frames,
                     missing_frames=snake_memory.missing_frames,
                     reacquired=snake_memory.reacquired,
@@ -228,6 +232,7 @@ class Perception:
                     source_id=s.id,
                     distance=dist,
                     radius=enemy_radius,
+                    scale=getattr(s, "scale", None),
                 ))
                     
         self._age_missing_tracks(self._snake_memory, observed_snakes)
@@ -267,6 +272,7 @@ class Perception:
             my_mass=my_snake.mass,
             my_speed=my_snake.speed,
             my_radius=Config.get_radius(my_snake.mass),
+            my_scale=getattr(my_snake, "scale", None),
             boundary_distance=boundary_distance,
             visible_food=visible_food,
             visible_snakes=visible_snakes,

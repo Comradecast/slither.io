@@ -7,6 +7,7 @@ from sandbox.bot.perception import Perception
 from sandbox.bot.safety_gate import SafetyGate
 from sandbox.bot.steering import Steering
 from sandbox.bot.strategy import Strategy, StrategyMode, StrategyResult
+from sandbox.bot.live_geometry import LiveGeometryController
 from sandbox.bot.unified_heading_scorer import HeadingScore, UnifiedHeadingScorer
 from sandbox.config import Config
 from sandbox.logging_.game_logger import GameLogger
@@ -57,6 +58,7 @@ class BotController:
         self.steering = Steering()
         self.safety_gate = SafetyGate()
         self.unified_heading_scorer = UnifiedHeadingScorer()
+        self.live_geometry_controller = LiveGeometryController()
         self.last_decision: dict | None = None
         self._escape_boost_frames = 0
         self._escape_boost_cooldown = 0
@@ -149,6 +151,13 @@ class BotController:
                 target_angle=scorer_telemetry["unified_scorer_applied_heading"],
                 boost=action.boost,
             )
+        geometry_telemetry = self.live_geometry_controller.telemetry(
+            perception_state,
+            requested_heading=steering_result.heading,
+            legacy_final_heading=action.target_angle,
+            unified_selected_heading=scorer_telemetry.get("unified_scorer_selected_heading"),
+            requested_boost=requested_boost,
+        )
         self.last_decision = {
             "strategy_mode": strategy_result.mode.value,
             "defensive_reason": strategy_result.defensive_reason,
@@ -177,6 +186,7 @@ class BotController:
         }
         self.last_decision.update(gate_telemetry)
         self.last_decision.update(scorer_telemetry)
+        self.last_decision.update(geometry_telemetry)
 
         if self.logger:
             nearest_food_dist = perception_state.visible_food[0].distance if perception_state.visible_food else None

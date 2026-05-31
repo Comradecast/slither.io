@@ -209,6 +209,41 @@ recent_missing_threat_count
 reacquired_threat_count
 ```
 
+`v0.32.0-live-geometry-controller` also adds telemetry-only geometry comparison
+fields. These do not change heading or boost authority:
+
+```text
+legacy_requested_heading
+legacy_final_heading
+geometry_controller_authority_enabled
+geometry_selected_heading
+geometry_selected_score
+geometry_agrees_with_legacy_final
+geometry_score_delta_vs_legacy_final
+geometry_selected_reason
+geometry_top_candidates
+nearest_scale_body_clearance
+nearest_scale_head_clearance
+scale_body_clearance_delta_vs_current
+scale_head_clearance_delta_vs_current
+geometry_open_sector_count
+geometry_blocked_sector_count
+geometry_open_fraction
+geometry_surround_pressure
+geometry_largest_open_arc_deg
+geometry_largest_open_arc_center
+geometry_current_heading_in_open_arc
+geometry_requested_heading_in_open_arc
+geometry_final_heading_in_open_arc
+geometry_radar_open_distance_selected
+geometry_radar_open_distance_requested
+geometry_radar_open_distance_final
+geometry_radar_best_heading
+geometry_radar_best_open_distance
+geometry_selected_boost_allowed
+geometry_selected_boost_reason
+```
+
 `bot_bridge.py` records these fields into compact session telemetry when a decision exists. Several broader strategy/perception fields remain planned until future controller, strategy, perception, or SafetyGate outputs populate them. Examples include:
 
 ```text

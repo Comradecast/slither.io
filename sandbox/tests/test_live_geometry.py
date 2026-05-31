@@ -1,0 +1,153 @@
+import math
+
+import pytest
+
+from sandbox.bot.live_geometry import LiveGeometryAnalyzer, LiveGeometryController
+from sandbox.bot.perception import (
+    PerceivedObstacle,
+    PerceivedSnake,
+    PerceptionState,
+)
+from sandbox.vector import Vector2
+
+
+def _state(*, obstacles=None, snakes=None, my_scale=None):
+    return PerceptionState(
+        my_id=1,
+        my_head=Vector2(0.0, 0.0),
+        my_angle=0.0,
+        my_mass=10.0,
+        my_speed=20.0,
+        my_radius=6.0,
+        my_scale=my_scale,
+        boundary_distance=3000.0,
+        visible_obstacles=list(obstacles or []),
+        visible_snakes=list(snakes or []),
+    )
+
+
+def _body(x, y, *, radius=6.0, scale=None, snake_id=2):
+    return PerceivedObstacle(
+        pos=Vector2(x, y),
+        source_id=snake_id,
+        distance=math.hypot(x, y),
+        radius=radius,
+        scale=scale,
+    )
+
+
+def _head(x, y, *, radius=6.0, scale=None, snake_id=2):
+    return PerceivedSnake(
+        id=snake_id,
+        head=Vector2(x, y),
+        mass=10.0,
+        distance=math.hypot(x, y),
+        radius=radius,
+        heading=0.0,
+        speed=10.0,
+        scale=scale,
+    )
+
+
+def test_scale_aware_width_uses_scale_when_available_and_falls_back():
+    analyzer = LiveGeometryAnalyzer()
+
+    scaled_radius = analyzer.scale_radius(scale=2.0, fallback_radius=6.0)
+    fallback_radius = analyzer.scale_radius(scale=None, fallback_radius=6.0)
+
+    assert scaled_radius == pytest.approx(29.0)
+    assert scaled_radius > fallback_radius
+    assert fallback_radius == pytest.approx(6.0)
+
+
+def test_angular_occupancy_blocks_forward_but_not_behind_sector():
+    analyzer = LiveGeometryAnalyzer()
+    analysis = analyzer.analyze(_state(obstacles=[_body(100.0, 0.0)]), [0.0, math.pi])
+
+    forward = analysis.angular_sectors[analyzer._sector_index(0.0)]
+    behind = analysis.angular_sectors[analyzer._sector_index(math.pi)]
+
+    assert forward.blocked is True
+    assert forward.nearest_kind == "body"
+    assert behind.blocked is False
+
+
+def test_angular_occupancy_retains_nearest_blocker_per_sector():
+    analyzer = LiveGeometryAnalyzer()
+    analysis = analyzer.analyze(
+        _state(obstacles=[_body(200.0, 0.0, snake_id=2), _body(100.0, 0.0, snake_id=3)]),
+        [0.0],
+    )
+
+    forward = analysis.angular_sectors[analyzer._sector_index(0.0)]
+
+    assert forward.nearest_distance == pytest.approx(100.0)
+    assert forward.nearest_snake_id == 3
+
+
+def test_largest_open_arc_and_open_fraction_shrink_when_surrounded():
+    analyzer = LiveGeometryAnalyzer()
+    sparse = analyzer.analyze(_state(obstacles=[_body(100.0, 0.0)]), [0.0])
+    surrounded_obstacles = [
+        _body(math.cos(index * math.tau / 8) * 120.0, math.sin(index * math.tau / 8) * 120.0)
+        for index in range(8)
+    ]
+    surrounded = analyzer.analyze(_state(obstacles=surrounded_obstacles), [0.0])
+
+    assert sparse.largest_open_arc.width_degrees > surrounded.largest_open_arc.width_degrees
+    assert sparse.open_ray_fraction > surrounded.open_ray_fraction
+    assert surrounded.surround_pressure > sparse.surround_pressure
+
+
+def test_radar_scan_reports_shorter_open_distance_toward_body_than_away():
+    analyzer = LiveGeometryAnalyzer()
+    analysis = analyzer.analyze(_state(obstacles=[_body(200.0, 0.0)]), [0.0, math.pi])
+
+    toward = min(analysis.radar_rays, key=lambda ray: abs(ray.heading))
+    away = min(
+        analysis.radar_rays,
+        key=lambda ray: abs(LiveGeometryAnalyzer.normalize_angle(ray.heading - math.pi)),
+    )
+
+    assert toward.blocked is True
+    assert toward.open_distance < away.open_distance
+
+
+def test_candidate_geometry_is_heading_specific_and_improves_away_from_body():
+    analyzer = LiveGeometryAnalyzer()
+    perception = _state(obstacles=[_body(30.0, 0.0)])
+
+    toward = analyzer.candidate_geometry(perception, 0.0)
+    away = analyzer.candidate_geometry(perception, math.pi)
+
+    assert away.min_projected_body_clearance > toward.min_projected_body_clearance
+    assert away.projected_body_clearance_t10 > away.projected_body_clearance_t1
+    assert toward.projected_body_clearance_t10 < toward.projected_body_clearance_t1
+
+
+def test_candidate_geometry_includes_head_projection_and_does_not_share_clearance():
+    analyzer = LiveGeometryAnalyzer()
+    perception = _state(snakes=[_head(40.0, 0.0)])
+
+    toward = analyzer.candidate_geometry(perception, 0.0)
+    side = analyzer.candidate_geometry(perception, math.pi / 2)
+
+    assert toward.min_projected_head_clearance != side.min_projected_head_clearance
+
+
+def test_live_geometry_controller_records_comparison_telemetry():
+    controller = LiveGeometryController()
+    telemetry = controller.telemetry(
+        _state(obstacles=[_body(80.0, 0.0)]),
+        requested_heading=0.0,
+        legacy_final_heading=math.pi / 2,
+        unified_selected_heading=math.pi,
+    )
+
+    assert telemetry["geometry_controller_authority_enabled"] is False
+    assert telemetry["geometry_selected_heading"] is not None
+    assert telemetry["geometry_agrees_with_legacy_final"] in {True, False}
+    assert telemetry["geometry_score_delta_vs_legacy_final"] is not None
+    assert len(telemetry["geometry_top_candidates"]) == 3
+    assert "radar_open_distance" in telemetry["geometry_top_candidates"][0]
+

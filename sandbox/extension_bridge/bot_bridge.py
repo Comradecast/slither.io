@@ -357,6 +357,29 @@ def _compact_unified_candidates(candidates: object) -> list[dict[str, object]]:
     return compact_candidates
 
 
+def _compact_geometry_candidates(candidates: object) -> list[dict[str, object]]:
+    if not isinstance(candidates, list):
+        return []
+    compact_candidates = []
+    for candidate in candidates[:3]:
+        if not isinstance(candidate, dict):
+            continue
+        compact_candidates.append({
+            "heading": candidate.get("heading"),
+            "score": candidate.get("score"),
+            "reason": candidate.get("reason"),
+            "min_projected_body_clearance": candidate.get("min_projected_body_clearance"),
+            "min_projected_head_clearance": candidate.get("min_projected_head_clearance"),
+            "clearance_trend": candidate.get("clearance_trend"),
+            "radar_open_distance": candidate.get("radar_open_distance"),
+            "angular_sector_blocked": candidate.get("angular_sector_blocked"),
+            "open_arc_alignment_score": candidate.get("open_arc_alignment_score"),
+            "boundary_forward_distance": candidate.get("boundary_forward_distance"),
+            "turn_cost": candidate.get("turn_cost"),
+        })
+    return compact_candidates
+
+
 def _dict_get(value: object, key: str) -> object | None:
     return value.get(key) if isinstance(value, dict) else None
 
@@ -466,6 +489,37 @@ def _build_compact_record(
         "unified_scorer_projected_body_clearance_improvement": decision.get("unified_scorer_projected_body_clearance_improvement") if isinstance(decision, dict) else None,
         "unified_scorer_negative_clearance_score_margin": decision.get("unified_scorer_negative_clearance_score_margin") if isinstance(decision, dict) else None,
         "unified_scorer_min_projected_clearance_improvement": decision.get("unified_scorer_min_projected_clearance_improvement") if isinstance(decision, dict) else None,
+        "legacy_requested_heading": decision.get("legacy_requested_heading") if isinstance(decision, dict) else None,
+        "legacy_final_heading": decision.get("legacy_final_heading") if isinstance(decision, dict) else None,
+        "geometry_controller_authority_enabled": decision.get("geometry_controller_authority_enabled") if isinstance(decision, dict) else None,
+        "geometry_selected_heading": decision.get("geometry_selected_heading") if isinstance(decision, dict) else None,
+        "geometry_selected_score": decision.get("geometry_selected_score") if isinstance(decision, dict) else None,
+        "geometry_agrees_with_legacy_final": decision.get("geometry_agrees_with_legacy_final") if isinstance(decision, dict) else None,
+        "geometry_score_delta_vs_legacy_final": decision.get("geometry_score_delta_vs_legacy_final") if isinstance(decision, dict) else None,
+        "geometry_selected_reason": decision.get("geometry_selected_reason") if isinstance(decision, dict) else None,
+        "geometry_top_candidates": _compact_geometry_candidates(
+            decision.get("geometry_top_candidates") if isinstance(decision, dict) else None
+        ),
+        "nearest_scale_body_clearance": decision.get("nearest_scale_body_clearance") if isinstance(decision, dict) else None,
+        "nearest_scale_head_clearance": decision.get("nearest_scale_head_clearance") if isinstance(decision, dict) else None,
+        "scale_body_clearance_delta_vs_current": decision.get("scale_body_clearance_delta_vs_current") if isinstance(decision, dict) else None,
+        "scale_head_clearance_delta_vs_current": decision.get("scale_head_clearance_delta_vs_current") if isinstance(decision, dict) else None,
+        "geometry_open_sector_count": decision.get("geometry_open_sector_count") if isinstance(decision, dict) else None,
+        "geometry_blocked_sector_count": decision.get("geometry_blocked_sector_count") if isinstance(decision, dict) else None,
+        "geometry_open_fraction": decision.get("geometry_open_fraction") if isinstance(decision, dict) else None,
+        "geometry_surround_pressure": decision.get("geometry_surround_pressure") if isinstance(decision, dict) else None,
+        "geometry_largest_open_arc_deg": decision.get("geometry_largest_open_arc_deg") if isinstance(decision, dict) else None,
+        "geometry_largest_open_arc_center": decision.get("geometry_largest_open_arc_center") if isinstance(decision, dict) else None,
+        "geometry_current_heading_in_open_arc": decision.get("geometry_current_heading_in_open_arc") if isinstance(decision, dict) else None,
+        "geometry_requested_heading_in_open_arc": decision.get("geometry_requested_heading_in_open_arc") if isinstance(decision, dict) else None,
+        "geometry_final_heading_in_open_arc": decision.get("geometry_final_heading_in_open_arc") if isinstance(decision, dict) else None,
+        "geometry_radar_open_distance_selected": decision.get("geometry_radar_open_distance_selected") if isinstance(decision, dict) else None,
+        "geometry_radar_open_distance_requested": decision.get("geometry_radar_open_distance_requested") if isinstance(decision, dict) else None,
+        "geometry_radar_open_distance_final": decision.get("geometry_radar_open_distance_final") if isinstance(decision, dict) else None,
+        "geometry_radar_best_heading": decision.get("geometry_radar_best_heading") if isinstance(decision, dict) else None,
+        "geometry_radar_best_open_distance": decision.get("geometry_radar_best_open_distance") if isinstance(decision, dict) else None,
+        "geometry_selected_boost_allowed": decision.get("geometry_selected_boost_allowed") if isinstance(decision, dict) else None,
+        "geometry_selected_boost_reason": decision.get("geometry_selected_boost_reason") if isinstance(decision, dict) else None,
         "dominant_body_snake_id": decision.get("dominant_body_snake_id") if isinstance(decision, dict) else None,
         "gap_width_best": decision.get("gap_width_best") if isinstance(decision, dict) else None,
         "gap_width_delta_5": decision.get("gap_width_delta_5") if isinstance(decision, dict) else None,

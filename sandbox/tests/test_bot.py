@@ -448,6 +448,25 @@ def test_controller_decision_includes_safetygate_quality_without_override():
     assert controller.last_decision["fallback_materially_safer"] is None
 
 
+def test_controller_decision_includes_live_geometry_comparison_telemetry():
+    s = Snake(1, 0, 0, 0)
+    enemy = Snake(2, 80, 0, 0)
+    enemy.scale = 1.0
+    enemy.segments = [Vector2(80, 0), Vector2(90, 0)]
+    controller = BotController(s)
+    controller.update([s, enemy], [])
+
+    assert controller.last_decision is not None
+    assert controller.last_decision["geometry_controller_authority_enabled"] is False
+    assert controller.last_decision["legacy_requested_heading"] is not None
+    assert controller.last_decision["legacy_final_heading"] is not None
+    assert controller.last_decision["geometry_selected_heading"] is not None
+    assert controller.last_decision["geometry_agrees_with_legacy_final"] in {True, False}
+    assert controller.last_decision["geometry_top_candidates"]
+    assert controller.last_decision["nearest_scale_body_clearance"] is not None
+    assert controller.last_decision["geometry_radar_best_open_distance"] is not None
+
+
 class _FixedStrategy:
     def decide(self, perception_state):
         return StrategyResult(
