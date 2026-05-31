@@ -171,7 +171,7 @@ window.ym = target_y - window.slither.yy
 window.setAcceleration(boost ? 1 : 0)
 ```
 
-## 1.4 Actual Decision Telemetry and Recording Gaps
+## 1.4 Actual Decision Telemetry and Remaining Gaps
 
 `BotController.last_decision` currently includes:
 
@@ -190,6 +190,16 @@ shadow_target_boosting
 shadow_requested_boost
 safety_gate_overridden
 safety_gate_reason
+nearest_body_clearance
+nearest_head_clearance
+requested_heading_risk
+final_heading_risk
+fallback_materially_safer
+projected_collision_chain_length
+tactical_collision_chain_length
+requested_heading_quality
+final_heading_quality
+safetygate_fallback_quality
 active_threat_count
 visible_food_count
 visible_snake_count
@@ -199,24 +209,14 @@ recent_missing_threat_count
 reacquired_threat_count
 ```
 
-`bot_bridge.py` can record additional compact telemetry keys, but several are currently placeholders unless future controller, strategy, perception, or SafetyGate outputs populate them. Examples include:
+`bot_bridge.py` records these fields into compact session telemetry when a decision exists. Several broader strategy/perception fields remain planned until future controller, strategy, perception, or SafetyGate outputs populate them. Examples include:
 
 ```text
 immediate_threat_count
 medium_threat_count
 far_threat_count
-nearest_body_clearance
-nearest_head_clearance
-requested_heading_risk
-final_heading_risk
-fallback_materially_safer
-projected_collision_chain_length
-tactical_collision_chain_length
 gap_width_best
 trap_basin_id
-requested_heading_quality
-final_heading_quality
-safetygate_fallback_quality
 ```
 
 ### Repo note: telemetry completeness is the current blocker
@@ -225,7 +225,7 @@ The live official game is now the only valid performance reference. Sandbox vali
 
 Because of that, live recording quality is the current blocker. The bot cannot be reliably improved from official-game deaths unless each recorded frame explains what the bot saw, what it requested, what SafetyGate changed, and whether the fallback was actually safer.
 
-The highest-priority missing telemetry fields are:
+The highest-priority Phase B telemetry fields now populated by the controller/SafetyGate path are:
 
 | Field | Priority | Purpose |
 | --- | --- | --- |
@@ -242,9 +242,9 @@ The highest-priority missing telemetry fields are:
 | `gap_width_best` | Medium | Helps explain whether the bot had a usable escape lane. |
 | `trap_basin_id` | Medium | Helps detect repeated re-entry into the same local failure basin. |
 
-Until these fields are populated on every live recorded frame, death analysis remains partially speculative.
+These fields are for diagnosing official-game recordings. They do not prove sandbox performance, tune strategy, change boost policy, or implement titan assassin behavior.
 
-The next performance milestone should therefore prioritize telemetry population before additional strategy changes.
+Remaining telemetry work should continue before additional strategy changes.
 
 Suggested milestone framing:
 
@@ -835,7 +835,7 @@ A key recent correction:
 
 This matters because a bad fallback can kill the snake even when the strategy chose a better escape heading.
 
-> Implementation note: The current `SafetyGate.filter_action()` evaluates the requested heading, then calls `_select_safe_heading()` when unsafe. The compact telemetry helper has a `safetygate_fallback_quality` shape with `materially_safer`, but the current controller decision does not populate `requested_heading_quality`, `final_heading_quality`, or `safetygate_fallback_quality`. Those fields are planned/desired telemetry unless the controller and SafetyGate start emitting them.
+> Implementation note: `SafetyGate.filter_action()` evaluates the requested heading, selected final heading, and fallback comparison metadata for telemetry. It emits `requested_heading_quality`, `final_heading_quality`, and `safetygate_fallback_quality` through `BotController.last_decision` without changing the chosen heading.
 
 ---
 
@@ -866,7 +866,7 @@ visible_snake_count
 visible_food_count
 ```
 
-> Repo validation: The live command returned to the browser is currently `target_x`, `target_y`, `boost`, and `decision`. The injected script applies this by setting `window.xm`, `window.ym`, and `window.setAcceleration()`. `BotController.last_decision` currently records strategy mode/reason, requested/final heading and boost, safety gate result, active/closing/persistent/recent/reacquired threat counts, and visible food/snake counts. It does not currently include every telemetry field listed later in this document.
+> Repo validation: The live command returned to the browser is currently `target_x`, `target_y`, `boost`, and `decision`. The injected script applies this by setting `window.xm`, `window.ym`, and `window.setAcceleration()`. `BotController.last_decision` records strategy mode/reason, requested/final heading and boost, safety gate result, active/closing/persistent/recent/reacquired threat counts, visible food/snake counts, Phase B heading-quality telemetry, clearances, fallback material-safety, and projected/tactical collision chain lengths.
 
 ---
 
@@ -935,7 +935,7 @@ frame of death
 
 This is why the browser bridge is so important. Without this telemetry, we would only know that the snake died, not why.
 
-> Implementation note: Compact session recording includes many of these fields, but several are currently placeholders unless `decision` starts emitting them. Examples: `immediate_threat_count`, `medium_threat_count`, `far_threat_count`, `nearest_body_clearance`, `projected_collision_chain_length`, `gap_width_best`, `trap_basin_id`, `requested_heading_quality`, `final_heading_quality`, and `safetygate_fallback_quality` are read by `bot_bridge.py` but not populated by `BotController.last_decision` today.
+> Implementation note: Compact session recording now receives Phase B fields such as `nearest_body_clearance`, `nearest_head_clearance`, `requested_heading_risk`, `final_heading_risk`, `fallback_materially_safer`, `projected_collision_chain_length`, `tactical_collision_chain_length`, `requested_heading_quality`, `final_heading_quality`, and `safetygate_fallback_quality` from `BotController.last_decision`. Broader strategy/perception fields such as `immediate_threat_count`, `medium_threat_count`, `far_threat_count`, `gap_width_best`, and `trap_basin_id` remain planned.
 
 ---
 
@@ -1005,7 +1005,7 @@ Current recommended priority order:
 
 ## 3.3 Live telemetry completion
 
-The next implementation pass should populate the missing decision and risk fields that are already useful to compact recording.
+Phase B populates the missing decision and risk fields that are already useful to compact recording. Remaining listed fields are still planned where the owning subsystem does not yet emit them.
 
 Recommended minimum live-frame telemetry:
 

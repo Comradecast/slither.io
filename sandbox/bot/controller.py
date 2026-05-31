@@ -49,6 +49,8 @@ class BotController:
         self.last_decision: dict | None = None
         self._escape_boost_frames = 0
         self._escape_boost_cooldown = 0
+        self._projected_collision_chain_length = 0
+        self._tactical_collision_chain_length = 0
 
     def update(self, snakes: list, food_items: list, tick: int = 0) -> BotAction:
         if not self.snake.alive:
@@ -79,6 +81,10 @@ class BotController:
         )
         action = BotAction(target_angle=safe_heading, boost=safe_boost)
         self._update_escape_boost_state(action.boost, requested_boost)
+        self._update_collision_chain_state(gate_reason)
+        gate_telemetry = dict(getattr(self.safety_gate, "last_telemetry", {}) or {})
+        gate_telemetry["projected_collision_chain_length"] = self._projected_collision_chain_length
+        gate_telemetry["tactical_collision_chain_length"] = self._tactical_collision_chain_length
         self.last_decision = {
             "strategy_mode": strategy_result.mode.value,
             "defensive_reason": strategy_result.defensive_reason,
@@ -105,6 +111,7 @@ class BotController:
             "recent_missing_threat_count": perception_state.recent_missing_threat_count,
             "reacquired_threat_count": perception_state.reacquired_threat_count,
         }
+        self.last_decision.update(gate_telemetry)
 
         if self.logger:
             nearest_food_dist = perception_state.visible_food[0].distance if perception_state.visible_food else None
@@ -237,3 +244,14 @@ class BotController:
             self._escape_boost_frames = 0
         elif self._escape_boost_cooldown > 0:
             self._escape_boost_cooldown -= 1
+
+    def _update_collision_chain_state(self, gate_reason: str) -> None:
+        if gate_reason == "projected_collision":
+            self._projected_collision_chain_length += 1
+        else:
+            self._projected_collision_chain_length = 0
+
+        if gate_reason in {"tactical_lookahead_collision", "boost_tactical_lookahead_collision"}:
+            self._tactical_collision_chain_length += 1
+        else:
+            self._tactical_collision_chain_length = 0

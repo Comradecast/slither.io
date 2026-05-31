@@ -68,6 +68,7 @@ class SafetyGate:
         self.strategy = Strategy("safety_first")
         self.steering = Steering()
         self._last_override_heading: float | None = None
+        self.last_telemetry: dict[str, object] = {}
 
     @classmethod
     def _max_turn_per_step(cls, perception_state: PerceptionState) -> float:
@@ -161,6 +162,190 @@ class SafetyGate:
             boundary_forward_distance=min_boundary,
         )
 
+    @staticmethod
+    def _finite_or_none(value: float | int | None) -> float | None:
+        if value is None:
+            return None
+        return float(value) if math.isfinite(float(value)) else None
+
+    @staticmethod
+    def _body_clearance(perception_state: PerceptionState) -> float | None:
+        if not perception_state.visible_obstacles:
+            return None
+        return min(
+            obstacle.distance - (perception_state.my_radius + obstacle.radius)
+            for obstacle in perception_state.visible_obstacles
+        )
+
+    @staticmethod
+    def _head_clearance(perception_state: PerceptionState) -> float | None:
+        if not perception_state.visible_snakes:
+            return None
+        return min(
+            enemy.distance - (perception_state.my_radius + enemy.radius)
+            for enemy in perception_state.visible_snakes
+        )
+
+    @classmethod
+    def _risk_score(cls, eval_result, path_result: TacticalPathResult) -> float:
+        boundary_risk = (
+            1.0
+            if eval_result.open_space_score < 0.15
+            or (
+                eval_result.boundary_forward_distance is not None
+                and eval_result.boundary_forward_distance <= 0.0
+            )
+            else 0.0
+        )
+        tactical_risk = 1.0 if path_result.collision_count > 0 else 0.0
+        return max(
+            float(eval_result.collision_risk),
+            float(eval_result.enemy_head_intercept_risk),
+            boundary_risk,
+            tactical_risk,
+        )
+
+    def _heading_quality(
+        self,
+        eval_result,
+        path_result: TacticalPathResult,
+        perception_state: PerceptionState,
+    ) -> dict[str, object]:
+        nearest_body_clearance = self._body_clearance(perception_state)
+        nearest_head_clearance = self._head_clearance(perception_state)
+        tactical_risk = 1.0 if path_result.collision_count > 0 else 0.0
+        risk_score = self._risk_score(eval_result, path_result)
+        body_clearance = (
+            path_result.min_clearance
+            if path_result.min_clearance != Config.AI_VISION_RADIUS
+            else nearest_body_clearance
+        )
+        return {
+            "collision_risk": eval_result.collision_risk,
+            "collision_threat_distance": eval_result.collision_threat_distance,
+            "collision_lateral_offset": eval_result.collision_lateral_offset,
+            "enemy_head_intercept_risk": eval_result.enemy_head_intercept_risk,
+            "enemy_head_intercept_time": eval_result.enemy_head_intercept_time,
+            "enemy_head_intercept_distance": eval_result.enemy_head_intercept_distance,
+            "tactical_lookahead_risk": tactical_risk,
+            "nearest_body_clearance": nearest_body_clearance,
+            "nearest_head_clearance": nearest_head_clearance,
+            "body_clearance": body_clearance,
+            "min_clearance": path_result.min_clearance,
+            "collision_count": path_result.collision_count,
+            "boundary_forward_distance": path_result.boundary_forward_distance,
+            "open_space_score": eval_result.open_space_score,
+            "quality_score": -risk_score,
+        }
+
+    def _evaluate_heading_quality(
+        self,
+        perception_state: PerceptionState,
+        heading: float,
+        min_turn_radius: float,
+        shadow_target_id: int | None = None,
+    ) -> tuple[object, TacticalPathResult, dict[str, object]]:
+        eval_result = self.strategy._evaluate_heading(
+            heading,
+            math.cos(heading),
+            math.sin(heading),
+            perception_state,
+            min_turn_radius,
+            shadow_target_id=shadow_target_id,
+        )
+        path_result = self._project_tactical_path(
+            perception_state,
+            heading,
+            boosted=False,
+            shadow_target_id=shadow_target_id,
+        )
+        return eval_result, path_result, self._heading_quality(
+            eval_result,
+            path_result,
+            perception_state,
+        )
+
+    def _fallback_quality(
+        self,
+        *,
+        requested_angle: float,
+        fallback_heading: float,
+        reason: str,
+        requested_quality: dict[str, object],
+        fallback_quality: dict[str, object],
+    ) -> dict[str, object]:
+        requested_risk = float(requested_quality.get("quality_score", 0.0)) * -1.0
+        fallback_risk = float(fallback_quality.get("quality_score", 0.0)) * -1.0
+        requested_body_clearance = requested_quality.get("nearest_body_clearance")
+        fallback_body_clearance = fallback_quality.get("nearest_body_clearance")
+        requested_min_clearance = requested_quality.get("min_clearance")
+        fallback_min_clearance = fallback_quality.get("min_clearance")
+        requested_collision_count = int(requested_quality.get("collision_count") or 0)
+        fallback_collision_count = int(fallback_quality.get("collision_count") or 0)
+        body_delta = (
+            fallback_body_clearance - requested_body_clearance
+            if isinstance(fallback_body_clearance, (int, float))
+            and isinstance(requested_body_clearance, (int, float))
+            else None
+        )
+        min_clearance_delta = (
+            fallback_min_clearance - requested_min_clearance
+            if isinstance(fallback_min_clearance, (int, float))
+            and isinstance(requested_min_clearance, (int, float))
+            else None
+        )
+        risk_delta = requested_risk - fallback_risk
+        collision_count_delta = requested_collision_count - fallback_collision_count
+        materially_safer = (
+            risk_delta > 0.25
+            or collision_count_delta > 0
+            or (min_clearance_delta is not None and min_clearance_delta > 5.0)
+            or (body_delta is not None and body_delta > 5.0)
+        )
+        return {
+            "requested_heading": requested_angle,
+            "fallback_heading": fallback_heading,
+            "reason": reason,
+            "requested_risk": requested_risk,
+            "fallback_risk": fallback_risk,
+            "risk_delta": risk_delta,
+            "materially_safer": materially_safer,
+            "better_than_requested": risk_delta > 0.0 or collision_count_delta > 0,
+            "body_clearance_delta": body_delta,
+            "min_clearance_delta": min_clearance_delta,
+            "collision_risk_delta": (
+                float(requested_quality.get("collision_risk") or 0.0)
+                - float(fallback_quality.get("collision_risk") or 0.0)
+            ),
+            "collision_count_delta": collision_count_delta,
+            "quality_score_delta": (
+                float(fallback_quality.get("quality_score") or 0.0)
+                - float(requested_quality.get("quality_score") or 0.0)
+            ),
+        }
+
+    def _telemetry(
+        self,
+        *,
+        requested_quality: dict[str, object],
+        final_quality: dict[str, object],
+        fallback_quality: dict[str, object] | None = None,
+    ) -> dict[str, object]:
+        return {
+            "requested_heading_quality": requested_quality,
+            "final_heading_quality": final_quality,
+            "safetygate_fallback_quality": fallback_quality,
+            "nearest_body_clearance": requested_quality.get("nearest_body_clearance"),
+            "nearest_head_clearance": requested_quality.get("nearest_head_clearance"),
+            "requested_heading_risk": -float(requested_quality.get("quality_score") or 0.0),
+            "final_heading_risk": -float(final_quality.get("quality_score") or 0.0),
+            "fallback_materially_safer": (
+                fallback_quality.get("materially_safer")
+                if isinstance(fallback_quality, dict)
+                else None
+            ),
+        }
+
     def _select_safe_heading(self, perception_state: PerceptionState, min_turn_radius: float) -> float:
         plans: list[tuple[float, float, float]] = []
         center_heading = math.atan2(-perception_state.my_head.y, -perception_state.my_head.x)
@@ -227,24 +412,16 @@ class SafetyGate:
         boost_max_turn_delta: float = math.pi / 3,
         shadow_target_id: int | None = None,
     ) -> tuple[float, bool, bool, str]:
-        ray_dx = math.cos(requested_angle)
-        ray_dy = math.sin(requested_angle)
         min_turn_radius = perception_state.my_radius * 2.0 + (perception_state.my_mass / 100.0)
 
-        eval_result = self.strategy._evaluate_heading(
-            requested_angle,
-            ray_dx,
-            ray_dy,
+        eval_result, path_result, requested_quality = self._evaluate_heading_quality(
             perception_state,
+            requested_angle,
             min_turn_radius,
             shadow_target_id=shadow_target_id,
         )
-        path_result = self._project_tactical_path(
-            perception_state,
-            requested_angle,
-            boosted=False,
-            shadow_target_id=shadow_target_id,
-        )
+        final_quality = requested_quality
+        fallback_quality = None
 
         is_unsafe = False
         reason = ""
@@ -267,9 +444,45 @@ class SafetyGate:
                     -perception_state.my_head.y,
                     -perception_state.my_head.x,
                 )
+                _, _, final_quality = self._evaluate_heading_quality(
+                    perception_state,
+                    safe_heading,
+                    min_turn_radius,
+                    shadow_target_id=shadow_target_id,
+                )
+                fallback_quality = self._fallback_quality(
+                    requested_angle=requested_angle,
+                    fallback_heading=safe_heading,
+                    reason=reason,
+                    requested_quality=requested_quality,
+                    fallback_quality=final_quality,
+                )
+                self.last_telemetry = self._telemetry(
+                    requested_quality=requested_quality,
+                    final_quality=final_quality,
+                    fallback_quality=fallback_quality,
+                )
                 self._last_override_heading = safe_heading
                 return safe_heading, False, True, reason
             safe_heading = self._select_safe_heading(perception_state, min_turn_radius)
+            _, _, final_quality = self._evaluate_heading_quality(
+                perception_state,
+                safe_heading,
+                min_turn_radius,
+                shadow_target_id=shadow_target_id,
+            )
+            fallback_quality = self._fallback_quality(
+                requested_angle=requested_angle,
+                fallback_heading=safe_heading,
+                reason=reason,
+                requested_quality=requested_quality,
+                fallback_quality=final_quality,
+            )
+            self.last_telemetry = self._telemetry(
+                requested_quality=requested_quality,
+                final_quality=final_quality,
+                fallback_quality=fallback_quality,
+            )
             self._last_override_heading = safe_heading
             return safe_heading, False, True, reason
 
@@ -282,6 +495,10 @@ class SafetyGate:
                 boost_max_turn_delta,
             )
             if not boost_safety.allowed:
+                self.last_telemetry = self._telemetry(
+                    requested_quality=requested_quality,
+                    final_quality=final_quality,
+                )
                 return requested_angle, False, False, boost_safety.reason
             boosted_path_result = self._project_tactical_path(
                 perception_state,
@@ -290,7 +507,15 @@ class SafetyGate:
                 shadow_target_id=shadow_target_id,
             )
             if not boosted_path_result.safe:
+                self.last_telemetry = self._telemetry(
+                    requested_quality=requested_quality,
+                    final_quality=final_quality,
+                )
                 return requested_angle, False, False, "boost_tactical_lookahead_collision"
 
         self._last_override_heading = None
+        self.last_telemetry = self._telemetry(
+            requested_quality=requested_quality,
+            final_quality=final_quality,
+        )
         return requested_angle, requested_boost, False, "none"

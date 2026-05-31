@@ -424,7 +424,118 @@ def test_controller_applies_safety_gate_to_live_action():
     assert controller.last_decision["final_heading"] == pytest.approx(action.target_angle)
     assert controller.last_decision["safety_gate_overridden"] is True
     assert controller.last_decision["safety_gate_reason"] == "enemy_head_intercept"
+    assert controller.last_decision["requested_heading_quality"] is not None
+    assert controller.last_decision["final_heading_quality"] is not None
+    assert controller.last_decision["safetygate_fallback_quality"] is not None
+    assert controller.last_decision["fallback_materially_safer"] is not None
+    assert controller.last_decision["nearest_head_clearance"] is not None
     assert not action.boost
+
+
+def test_controller_decision_includes_safetygate_quality_without_override():
+    s = Snake(1, 0, 0, 0)
+    s.speed = Config.BASE_SPEED
+    controller = BotController(s)
+    controller.update([s], [FoodItem(100, 0, 1.0)])
+
+    assert controller.last_decision is not None
+    assert controller.last_decision["requested_heading_quality"] is not None
+    assert controller.last_decision["final_heading_quality"] is not None
+    assert controller.last_decision["requested_heading_risk"] is not None
+    assert controller.last_decision["final_heading_risk"] is not None
+    assert controller.last_decision["safetygate_fallback_quality"] is None
+    assert controller.last_decision["fallback_materially_safer"] is None
+
+
+class _FixedStrategy:
+    def decide(self, perception_state):
+        return StrategyResult(
+            mode=StrategyMode.SEEK_FOOD,
+            target_pos=Vector2(100, 0),
+        )
+
+
+class _SequenceSafetyGate:
+    def __init__(self, reasons):
+        self.reasons = list(reasons)
+        self.last_telemetry = {}
+
+    def filter_action(self, perception_state, requested_angle, requested_boost, **kwargs):
+        reason = self.reasons.pop(0) if self.reasons else "none"
+        overridden = reason in {"projected_collision", "tactical_lookahead_collision"}
+        self.last_telemetry = {
+            "requested_heading_quality": {"quality_score": -1.0, "collision_count": 1},
+            "final_heading_quality": {"quality_score": -0.2, "collision_count": 0},
+            "safetygate_fallback_quality": {
+                "materially_safer": overridden,
+                "better_than_requested": overridden,
+            } if overridden else None,
+            "nearest_body_clearance": 12.0,
+            "nearest_head_clearance": 24.0,
+            "requested_heading_risk": 1.0,
+            "final_heading_risk": 0.2,
+            "fallback_materially_safer": overridden if overridden else None,
+        }
+        return requested_angle, False, overridden, reason
+
+
+def test_projected_collision_chain_increments_and_resets():
+    s = Snake(1, 0, 0, 0)
+    controller = BotController(s)
+    controller.strategy = _FixedStrategy()
+    controller.safety_gate = _SequenceSafetyGate([
+        "projected_collision",
+        "projected_collision",
+        "none",
+    ])
+
+    controller.update([s], [])
+    assert controller.last_decision["projected_collision_chain_length"] == 1
+    assert controller.last_decision["tactical_collision_chain_length"] == 0
+
+    controller.update([s], [])
+    assert controller.last_decision["projected_collision_chain_length"] == 2
+
+    controller.update([s], [])
+    assert controller.last_decision["projected_collision_chain_length"] == 0
+
+
+def test_tactical_collision_chain_increments_and_resets():
+    s = Snake(1, 0, 0, 0)
+    controller = BotController(s)
+    controller.strategy = _FixedStrategy()
+    controller.safety_gate = _SequenceSafetyGate([
+        "tactical_lookahead_collision",
+        "boost_tactical_lookahead_collision",
+        "projected_collision",
+    ])
+
+    controller.update([s], [])
+    assert controller.last_decision["tactical_collision_chain_length"] == 1
+    assert controller.last_decision["projected_collision_chain_length"] == 0
+
+    controller.update([s], [])
+    assert controller.last_decision["tactical_collision_chain_length"] == 2
+
+    controller.update([s], [])
+    assert controller.last_decision["tactical_collision_chain_length"] == 0
+    assert controller.last_decision["projected_collision_chain_length"] == 1
+
+
+def test_missing_scale_body_data_does_not_crash_telemetry():
+    s = Snake(1, 0, 0, 0)
+    enemy = Snake(2, 80, 8, 0)
+    enemy.scale = None
+    enemy.body_part_count = None
+    enemy.fractional_body = None
+    enemy.segments = [enemy.pos.copy()]
+
+    controller = BotController(s)
+    controller.update([s, enemy], [])
+
+    assert controller.last_decision is not None
+    assert "nearest_body_clearance" in controller.last_decision
+    assert controller.last_decision["requested_heading_quality"] is not None
 
 
 def test_controller_requests_escape_boost_for_clear_pressure_lane():
