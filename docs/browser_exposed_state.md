@@ -56,6 +56,7 @@ The fields in this section are the current bridge contract, not necessarily the 
 | `snakes` | Current | List of other visible snakes. The player snake is excluded. |
 | `foods` | Current | List of food pellets and preys, with preys tagged by `is_prey`. |
 | `map_radius` | Current | Usually `window.grd || 40000`; Python recenters coordinates around this. |
+| `playing` | Current | Top-level page playing flag when available, used as an early session-end signal. |
 | `control` | Current | Bot enabled, recording enabled, and behavior mode. |
 | `session_event` | Optional current | Used for death events during recording. |
 
@@ -172,11 +173,13 @@ The current response from `bot_bridge.py` can include:
 
 Session recording is automatic by default. The bridge starts an auto recording
 when a playable `my_snake` frame arrives and no manual recording override is
-active. It finalizes auto recordings on death events, explicit `dead` or
-`alive == false` frames, `playing == false`, missing `my_snake` after an active
-session, or a real snake id change. F3/manual recording remains available as a
-debug override; while manual recording is active, auto recording does not start
-or stop that manual session.
+active. It immediately finalizes auto recordings before normal bot decision work
+on the first hard session-end signal: `session_event.type == "death"`,
+`my_snake.dead == true`, `my_snake.alive == false`, `my_snake.playing == false`,
+top-level `playing == false`, missing `my_snake` after an active session, or a
+real snake id change. F3/manual recording remains available as a debug override;
+while manual recording is active, auto recording does not start or stop that
+manual session.
 
 `inject.js` applies the command by setting:
 

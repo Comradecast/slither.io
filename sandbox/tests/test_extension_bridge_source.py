@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from sandbox.extension_bridge.bot_bridge import (
@@ -66,6 +67,7 @@ def _playable_frame(snake_id: object = "snake-live") -> dict[str, object]:
         "snakes": [],
         "foods": [],
         "map_radius": 0.0,
+        "playing": True,
         "control": {"bot_enabled": True, "recording_enabled": False},
     }
 
@@ -194,7 +196,7 @@ def test_dead_or_alive_false_finalizes_auto_recording(tmp_path):
     dead_result = finalize_auto_recording_if_needed(state, dead_frame)
 
     assert dead_result is not None
-    assert dead_result["reason"] == "dead_flag"
+    assert dead_result["reason"] == "my_snake_dead"
 
     start_auto_recording_if_needed(state, _playable_frame("auto-1"))
     not_alive_frame = _playable_frame("auto-1")
@@ -203,7 +205,7 @@ def test_dead_or_alive_false_finalizes_auto_recording(tmp_path):
     not_alive_result = finalize_auto_recording_if_needed(state, not_alive_frame)
 
     assert not_alive_result is not None
-    assert not_alive_result["reason"] == "alive_false"
+    assert not_alive_result["reason"] == "my_snake_alive_false"
 
 
 def test_playing_false_after_active_session_finalizes_auto_recording(tmp_path):
@@ -215,7 +217,57 @@ def test_playing_false_after_active_session_finalizes_auto_recording(tmp_path):
     result = finalize_auto_recording_if_needed(state, frame)
 
     assert result is not None
-    assert result["reason"] == "start_screen_or_not_playing"
+    assert result["reason"] == "playing_false"
+
+
+def test_top_level_playing_false_finalizes_auto_recording(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    frame = _playable_frame("auto-1")
+    frame["playing"] = False
+
+    result = finalize_auto_recording_if_needed(state, frame)
+
+    assert result is not None
+    assert result["reason"] == "playing_false"
+
+
+def test_missing_snake_after_active_session_finalizes_auto_recording(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+
+    result = finalize_auto_recording_if_needed(state, {"my_snake": None})
+
+    assert result is not None
+    assert result["reason"] == "my_snake_missing"
+
+
+def test_auto_stop_appends_final_event_record_with_cause_detail(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    frame = _playable_frame("auto-2")
+
+    result = finalize_auto_recording_if_needed(state, frame)
+
+    assert result is not None
+    records = Path(result["path"]).read_text(encoding="utf-8").strip().splitlines()
+    assert len(records) == 1
+    record = json.loads(records[0])
+    assert record["event"]["type"] == "session_end"
+    assert record["event"]["reason"] == "snake_id_changed"
+    assert record["event"]["previous_snake_id"] == "auto-1"
+    assert record["event"]["current_snake_id"] == "auto-2"
+
+
+def test_repeated_stale_packets_do_not_refinalize_auto_recording(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+
+    first = finalize_auto_recording_if_needed(state, {"my_snake": None})
+    second = finalize_auto_recording_if_needed(state, {"my_snake": None})
+
+    assert first is not None
+    assert second is None
 
 
 def test_manual_recording_override_blocks_auto_start(tmp_path):
@@ -324,7 +376,20 @@ def test_bridge_source_auto_recording_finalizes_session_end():
     assert "finalize_auto_recording_if_needed" in handler_block
     assert '"death_event"' in source
     assert '"snake_id_changed"' in source
-    assert '"start_screen_or_not_playing"' in source
+    assert '"my_snake_missing"' in source
+    assert '"my_snake_dead"' in source
+    assert '"my_snake_alive_false"' in source
+    assert '"playing_false"' in source
+
+
+def test_bridge_source_skips_normal_flow_after_hard_auto_stop():
+    source = _source()
+    hard_stop_block = source[source.index("auto_stop_result = finalize_auto_recording_if_needed"):]
+    hard_stop_block = hard_stop_block[: hard_stop_block.index("auto_started = start_auto_recording_if_needed")]
+
+    assert "await websocket.send(json.dumps(response))" in hard_stop_block
+    assert "continue" in hard_stop_block
+    assert "my_snake_data = data.get(\"my_snake\")" not in hard_stop_block
 
 
 def test_bridge_requires_versioned_recording_protocol():
@@ -376,7 +441,7 @@ def test_bridge_logs_auto_recording_lifecycle():
     assert "Auto recording:" in source
     assert "Auto recording start trigger:" in source
     assert "Auto session recording started:" in source
-    assert "Auto recording stop trigger:" in source
+    assert "Auto recording hard stop detected:" in source
     assert "Auto session recording finished:" in source
 
 

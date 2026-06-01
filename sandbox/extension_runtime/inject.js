@@ -787,6 +787,7 @@
                     snakes: [],
                     foods: [],
                     map_radius: window.grd || 40000,
+                    playing: typeof window.playing === 'boolean' ? window.playing : null,
                     control: controlPayload(),
                     session_event: {
                         type: 'death',
@@ -833,6 +834,7 @@
             snakes: [],
             foods: [],
             map_radius: window.grd || 40000,
+            playing: typeof window.playing === 'boolean' ? window.playing : null,
             control: controlPayload()
         };
 

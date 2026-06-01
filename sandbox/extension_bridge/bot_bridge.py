@@ -870,20 +870,42 @@ def auto_recording_stop_reason(runtime_state: dict[str, object], data: dict[str,
             runtime_state.get("recording_missing_frame_count", 0)
         ) + 1
         if runtime_state["recording_missing_frame_count"] >= 1:
-            return "start_screen_or_not_playing"
+            return "my_snake_missing"
         return None
     runtime_state["recording_missing_frame_count"] = 0
     if snake_data.get("dead") is True:
-        return "dead_flag"
+        return "my_snake_dead"
     if snake_data.get("alive") is False:
-        return "alive_false"
+        return "my_snake_alive_false"
     if snake_data.get("playing") is False:
-        return "start_screen_or_not_playing"
+        return "playing_false"
+    if data.get("playing") is False:
+        return "playing_false"
     snake_id = browser_snake_id(snake_data)
     recording_snake_id = runtime_state.get("recording_snake_id")
     if recording_snake_id is not None and snake_id is not None and snake_id != recording_snake_id:
         return "snake_id_changed"
     return None
+
+
+def auto_recording_stop_event(runtime_state: dict[str, object], data: dict[str, object], reason: str) -> dict[str, object]:
+    snake_data = data.get("my_snake")
+    current_snake_id = browser_snake_id(snake_data)
+    event_type = "death" if reason == "death_event" else (
+        "death_inferred"
+        if reason in {"my_snake_dead", "my_snake_alive_false"}
+        else "session_end"
+    )
+    event = {
+        "type": event_type,
+        "reason": reason,
+        "previous_snake_id": runtime_state.get("recording_snake_id"),
+        "current_snake_id": current_snake_id,
+    }
+    session_event = data.get("session_event") if isinstance(data.get("session_event"), dict) else None
+    if session_event is not None:
+        event["reported_event"] = session_event
+    return event
 
 
 def start_auto_recording_if_needed(runtime_state: dict[str, object], data: dict[str, object]) -> bool:
@@ -919,14 +941,11 @@ def finalize_auto_recording_if_needed(
     reason = auto_recording_stop_reason(runtime_state, data)
     if reason is None:
         return None
-    print(f"Auto recording stop trigger: {reason}")
-    event = data.get("session_event") if isinstance(data.get("session_event"), dict) else None
-    if event is None:
-        event = {
-            "type": "auto_recording_stop",
-            "reason": reason,
-            "snake_id": runtime_state.get("recording_snake_id"),
-        }
+    print(
+        "Auto recording hard stop detected: "
+        f"reason={reason} snake_id={runtime_state.get('recording_snake_id')}"
+    )
+    event = auto_recording_stop_event(runtime_state, data, reason)
     append_recording_record(
         runtime_state,
         raw_data=data,
@@ -1070,6 +1089,13 @@ async def bot_handler(websocket, runtime_state: dict[str, object]):
                 response["recording_path"] = auto_stop_result["path"]
                 response["recording_source"] = auto_stop_result.get("recording_source")
                 response["recording_stop_reason"] = auto_stop_result["reason"]
+                response.update(recording_response_fields(runtime_state))
+                response["recording_stopped"] = True
+                response["recording_path"] = auto_stop_result["path"]
+                response["recording_source"] = "auto"
+                response["recording_stop_reason"] = auto_stop_result["reason"]
+                await websocket.send(json.dumps(response))
+                continue
             auto_started = start_auto_recording_if_needed(runtime_state, data)
             if auto_started:
                 session = runtime_state.get("recording_session")

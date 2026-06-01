@@ -19,6 +19,7 @@ def test_sync_extension_runtime_copies_repo_runtime(tmp_path):
     assert "dead: window.slither.dead === true" in synced
     assert "alive: window.slither.alive === false ? false : null" in synced
     assert "playing: typeof window.playing === 'boolean' ? window.playing : null" in synced
+    assert "map_radius: window.grd || 40000,\n            playing:" in synced
     assert "sendControlState('manual_recording_toggle')" in synced
 
 

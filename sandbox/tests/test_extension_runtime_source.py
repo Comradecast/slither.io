@@ -97,6 +97,7 @@ def test_recording_death_event_does_not_stop_local_recording():
     death_block = source[source.index("session_event:"):]
 
     assert "type: 'death'" in death_block
+    assert "playing: typeof window.playing === 'boolean' ? window.playing : null" in death_block
     assert "lastKnownSnake = null;" in death_block
     assert "updateControlStatus();" in death_block
     assert "finalizeRecording" not in source
@@ -109,3 +110,4 @@ def test_player_payload_includes_liveness_flags():
     assert "dead: window.slither.dead === true" in source
     assert "alive: window.slither.alive === false ? false : null" in source
     assert "playing: typeof window.playing === 'boolean' ? window.playing : null" in source
+    assert "map_radius: window.grd || 40000,\n            playing:" in source
