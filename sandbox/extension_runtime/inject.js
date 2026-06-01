@@ -121,6 +121,7 @@
     let latestBotDecision = null;
     let lastRecordingPath = null;
     let lastKnownSnake = null;
+    let pendingRecordingControl = null;
 
     function attachDraggable(element, handle) {
         if (!element) return;
@@ -293,7 +294,9 @@
                 message.control_event_timestamp_ms = Date.now();
             }
             botWs.send(JSON.stringify(message));
+            return message.control_event_id || null;
         }
+        return null;
     }
 
     function toggleRecording() {
@@ -301,8 +304,13 @@
         if (!isRecordingEnabled) {
             lastRecordingPath = null;
         }
+        const expectedRecordingEnabled = isRecordingEnabled;
         updateControlStatus();
-        sendControlState('manual_recording_toggle');
+        const controlEventId = sendControlState('manual_recording_toggle');
+        pendingRecordingControl = {
+            eventId: controlEventId,
+            recordingEnabled: expectedRecordingEnabled,
+        };
     }
 
     function isPlayerAlive() {
@@ -727,7 +735,19 @@
             let data = JSON.parse(msg.data);
             latestBotDecision = (data && typeof data.decision === 'object') ? data.decision : null;
             if (typeof data.recording_enabled === 'boolean') {
-                isRecordingEnabled = data.recording_enabled;
+                if (pendingRecordingControl) {
+                    const eventMatches = (
+                        pendingRecordingControl.eventId !== null &&
+                        data.control_event_id === pendingRecordingControl.eventId
+                    );
+                    const stateMatches = data.recording_enabled === pendingRecordingControl.recordingEnabled;
+                    if (eventMatches || stateMatches) {
+                        isRecordingEnabled = data.recording_enabled;
+                        pendingRecordingControl = null;
+                    }
+                } else {
+                    isRecordingEnabled = data.recording_enabled;
+                }
             }
             if (typeof data.recording_path === 'string') {
                 lastRecordingPath = data.recording_path;
@@ -776,7 +796,6 @@
                         recording_protocol_version: ZEUS_RECORDING_PROTOCOL_VERSION,
                     },
                 }));
-                isRecordingEnabled = false;
                 lastKnownSnake = null;
                 updateControlStatus();
             }
@@ -801,6 +820,8 @@
                 sc: finiteNumberOrNull(window.slither.sc),
                 sct: finiteNumberOrNull(window.slither.sct),
                 fam: finiteNumberOrNull(window.slither.fam),
+                dead: window.slither.dead === true,
+                alive: window.slither.alive === false ? false : null,
                 playing: typeof window.playing === 'boolean' ? window.playing : null,
                 control_x: window.xm,
                 control_y: window.ym,

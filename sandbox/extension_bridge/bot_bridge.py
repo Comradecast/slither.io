@@ -811,6 +811,8 @@ async def bot_handler(websocket, runtime_state: dict[str, object]):
                 "observe_only": not bot_enabled,
                 "behavior_mode": behavior_mode,
             }
+            if data.get("control_event_id") is not None:
+                response["control_event_id"] = data.get("control_event_id")
 
             if data.get("control_event") is not None:
                 try:
@@ -870,13 +872,6 @@ async def bot_handler(websocket, runtime_state: dict[str, object]):
                     action=None,
                     event=session_event,
                 )
-                if session_event.get("type") == "death":
-                    runtime_state["recording_enabled"] = False
-                    recording_result = finalize_recording_session(runtime_state, reason="death_event")
-                    if recording_result is not None:
-                        response["recording_stopped"] = True
-                        response["recording_path"] = recording_result["path"]
-                    response["recording_enabled"] = False
 
             my_snake_data = data.get("my_snake")
             snakes_data = data.get("snakes", [])
@@ -886,36 +881,6 @@ async def bot_handler(websocket, runtime_state: dict[str, object]):
             if not my_snake_data:
                 await websocket.send(json.dumps(response))
                 continue
-
-            if isinstance(my_snake_data, dict):
-                current_snake_id = my_snake_data.get("id")
-                if isinstance(runtime_state.get("recording_session"), dict):
-                    recording_snake_id = runtime_state.get("recording_snake_id")
-                    if recording_snake_id is None:
-                        runtime_state["recording_snake_id"] = current_snake_id
-                    elif current_snake_id != recording_snake_id:
-                        inferred_event = {
-                            "type": "death_inferred",
-                            "reason": "snake_id_changed",
-                            "previous_snake_id": recording_snake_id,
-                            "current_snake_id": current_snake_id,
-                        }
-                        append_recording_record(
-                            runtime_state,
-                            raw_data=data,
-                            decision=None,
-                            action=None,
-                            event=inferred_event,
-                        )
-                        runtime_state["recording_enabled"] = False
-                        recording_result = finalize_recording_session(
-                            runtime_state,
-                            reason="snake_id_changed",
-                        )
-                        if recording_result is not None:
-                            response["recording_stopped"] = True
-                            response["recording_path"] = recording_result["path"]
-                        response["recording_enabled"] = False
 
             Config.WORLD_RADIUS = map_radius
             Config.AI_VISION_RADIUS = 3000.0

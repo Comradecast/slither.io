@@ -50,6 +50,17 @@ def test_recording_hotkey_ignores_repeat_and_stops_event():
     assert "sendControlState('manual_recording_toggle')" in source
     assert "manual_recording_toggle" in source
     assert "addRuntimeListener(document, 'keydown', onKeyDown, true)" in source
+    assert "document.getElementById('zeus-record-toggle').onclick = () => toggleRecording();" in source
+
+
+def test_recording_manual_toggle_ignores_stale_state_echoes():
+    source = _source()
+
+    assert "let pendingRecordingControl = null;" in source
+    assert "pendingRecordingControl = {" in source
+    assert "recordingEnabled: expectedRecordingEnabled" in source
+    assert "data.control_event_id === pendingRecordingControl.eventId" in source
+    assert "data.recording_enabled === pendingRecordingControl.recordingEnabled" in source
 
 
 def test_runtime_messages_include_recording_protocol_version():
@@ -81,11 +92,17 @@ def test_recording_death_detection_handles_dead_or_not_playing_player():
     assert "if (!isPlayerAlive())" in source
 
 
-def test_recording_death_event_stops_local_recording_immediately():
+def test_recording_death_event_does_not_stop_local_recording():
     source = _source()
     death_block = source[source.index("session_event:"):]
 
     assert "type: 'death'" in death_block
-    assert "isRecordingEnabled = false;" in death_block
     assert "lastKnownSnake = null;" in death_block
     assert "updateControlStatus();" in death_block
+
+
+def test_player_payload_includes_liveness_flags():
+    source = _source()
+
+    assert "dead: window.slither.dead === true" in source
+    assert "alive: window.slither.alive === false ? false : null" in source

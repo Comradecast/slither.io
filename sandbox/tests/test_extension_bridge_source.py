@@ -145,6 +145,18 @@ def test_recording_control_requires_explicit_manual_recording_toggle():
     }) is False
 
 
+def test_bridge_source_only_manual_toggle_finalizes_recording():
+    source = _source()
+    handler_block = source[source.index("if is_explicit_recording_control(data):"):]
+
+    assert "client_reports_recording_disabled" not in source
+    assert "client_recording_disabled" not in source
+    assert "reason=\"death_event\"" not in handler_block
+    assert "reason=\"snake_id_changed\"" not in handler_block
+    assert "death_inferred" not in handler_block
+    assert "stop_reason=\"manual_stop\"" in handler_block
+
+
 def test_bridge_requires_versioned_recording_protocol():
     assert client_recording_protocol_version({
         "client_runtime": {"recording_protocol_version": 2},
@@ -175,6 +187,12 @@ def test_bridge_source_rejects_stale_runtime_before_recording_or_control():
     assert 'data.get("control_event") == "manual_recording_toggle"' in source
 
 
+def test_bridge_echoes_control_event_id_for_manual_recording_ack():
+    source = _source()
+
+    assert 'response["control_event_id"] = data.get("control_event_id")' in source
+
+
 def test_recording_session_creates_empty_file_on_start(tmp_path):
     state = _runtime_state(tmp_path)
 
@@ -185,16 +203,20 @@ def test_recording_session_creates_empty_file_on_start(tmp_path):
     assert Path(session["path"]).exists()
 
 
-def test_recording_session_tracks_snake_identity(tmp_path):
+def test_manual_recording_stop_preserves_session_file(tmp_path):
     state = _runtime_state(tmp_path)
 
     set_recording_enabled(state, True, source="bot_control")
-    assert state["recording_snake_id"] is None
-    state["recording_snake_id"] = "snake-a"
-    result = finalize_recording_session(state, reason="snake_id_changed")
+    session = state["recording_session"]
+    assert isinstance(session, dict)
+    path = Path(session["path"])
+
+    result = set_recording_enabled(state, False, source="bot_control", stop_reason="manual_stop")
 
     assert result is not None
-    assert state["recording_snake_id"] is None
+    assert path.exists()
+    assert result["path"] == str(path)
+    assert state["recording_session"] is None
 
 
 def test_snake_payload_preserves_live_scale_body_facts():
