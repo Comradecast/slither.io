@@ -73,6 +73,8 @@ Current fields emitted by `inject.js`:
 | `sc` | Raw browser snake scale, when numeric. |
 | `sct` | Raw browser body/segment count, when numeric. |
 | `fam` | Raw browser fractional body progress, when numeric. |
+| `dead` | Browser dead flag, normalized to boolean. |
+| `alive` | Browser alive flag when explicitly false, otherwise `null`. |
 | `playing` | Raw `window.playing` boolean, when available. |
 | `control_x`, `control_y` | Current browser input vector from `window.xm` / `window.ym`. |
 | `control_heading` | Derived input heading from `atan2(window.ym, window.xm)`. |
@@ -159,9 +161,22 @@ The current response from `bot_bridge.py` can include:
 | `decision` | Debug/telemetry metadata from `BotController.last_decision`. |
 | `bot_enabled` | Echoed current bot state. |
 | `recording_enabled` | Echoed current recording state. |
+| `recording_source` | Current or just-finished recording source: `auto`, `manual`, or `null`. |
+| `recording_started` | True on responses that started a recording. |
+| `recording_stopped` | True on responses that finalized a recording. |
+| `recording_stop_reason` | Finalization reason, such as `death_event`, `snake_id_changed`, or `start_screen_or_not_playing`. |
+| `recording_snake_id` | Browser snake id for the active auto-recorded session. |
 | `observe_only` | True when bot control is disabled. |
 | `behavior_mode` | Echoed current behavior mode. |
-| `recording_stopped`, `recording_path` | Optional recording lifecycle fields. |
+| `recording_path` | Active or just-finalized recording path when available. |
+
+Session recording is automatic by default. The bridge starts an auto recording
+when a playable `my_snake` frame arrives and no manual recording override is
+active. It finalizes auto recordings on death events, explicit `dead` or
+`alive == false` frames, `playing == false`, missing `my_snake` after an active
+session, or a real snake id change. F3/manual recording remains available as a
+debug override; while manual recording is active, auto recording does not start
+or stop that manual session.
 
 `inject.js` applies the command by setting:
 

@@ -14,7 +14,12 @@ def test_sync_extension_runtime_copies_repo_runtime(tmp_path):
 
     assert destination == extension_dir / "inject.js"
     assert destination.exists()
-    assert "ZEUS_RECORDING_PROTOCOL_VERSION = 2" in destination.read_text(encoding="utf-8")
+    synced = destination.read_text(encoding="utf-8")
+    assert "ZEUS_RECORDING_PROTOCOL_VERSION = 2" in synced
+    assert "dead: window.slither.dead === true" in synced
+    assert "alive: window.slither.alive === false ? false : null" in synced
+    assert "playing: typeof window.playing === 'boolean' ? window.playing : null" in synced
+    assert "sendControlState('manual_recording_toggle')" in synced
 
 
 def test_sync_extension_runtime_requires_manifest(tmp_path):

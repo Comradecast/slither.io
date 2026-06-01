@@ -77,6 +77,9 @@ def create_runtime_state() -> dict[str, object]:
         "last_recording_result": None,
         "recording_enabled": False,
         "recording_snake_id": None,
+        "auto_recording_enabled": True,
+        "manual_recording_override": False,
+        "recording_missing_frame_count": 0,
         "behavior_mode": "normal",
         "active_client_id": None,
         "next_client_id": 0,
@@ -117,14 +120,20 @@ def set_recording_enabled(
 ) -> dict[str, object] | None:
     active_session = runtime_state.get("recording_session")
     if enabled and runtime_state.get("recording_enabled") is True:
+        runtime_state["manual_recording_override"] = True
+        if isinstance(active_session, dict):
+            active_session["recording_source"] = "manual"
         return None
     if enabled:
         runtime_state["recording_enabled"] = True
-        start_recording_session(runtime_state, source=source)
+        runtime_state["manual_recording_override"] = True
+        start_recording_session(runtime_state, source=source, recording_source="manual")
         return None
     if runtime_state.get("recording_enabled") is False and not isinstance(active_session, dict):
+        runtime_state["manual_recording_override"] = False
         return None
     runtime_state["recording_enabled"] = False
+    runtime_state["manual_recording_override"] = False
     return finalize_recording_session(runtime_state, reason=stop_reason)
 
 
@@ -317,6 +326,7 @@ def start_recording_session(
     *,
     source: str,
     mode: str | None = None,
+    recording_source: str | None = None,
 ) -> dict[str, object]:
     active = runtime_state.get("recording_session")
     if isinstance(active, dict):
@@ -338,6 +348,7 @@ def start_recording_session(
         "path": recording_path,
         "started_at": utc_timestamp_iso(),
         "source": source,
+        "recording_source": recording_source or source,
         "mode": recording_mode,
         "frames_written": 0,
     }
@@ -345,7 +356,8 @@ def start_recording_session(
     runtime_state["last_recording_result"] = None
     runtime_state["recording_snake_id"] = None
     recording_path.touch(exist_ok=True)
-    print(f"Started session recording: {recording_path}")
+    if recording_source != "auto":
+        print(f"Started session recording: {recording_path}")
     return session
 
 
@@ -783,15 +795,147 @@ def finalize_recording_session(runtime_state: dict[str, object], *, reason: str)
         "frames_written": int(session.get("frames_written", 0)),
         "reason": reason,
         "source": session.get("source"),
+        "recording_source": session.get("recording_source"),
     }
     runtime_state["recording_session"] = None
     runtime_state["last_recording_result"] = result
     runtime_state["recording_snake_id"] = None
-    print(
-        f"Finished session recording: {result['path']} "
-        f"({result['frames_written']} records, reason={reason})"
-    )
+    runtime_state["recording_missing_frame_count"] = 0
+    if result.get("source") == "bot_control" and session.get("recording_source") == "auto":
+        print(
+            f"Auto session recording finished: {result['path']} "
+            f"({result['frames_written']} records, reason={reason})"
+        )
+    else:
+        print(
+            f"Finished session recording: {result['path']} "
+            f"({result['frames_written']} records, reason={reason})"
+        )
     return result
+
+
+def browser_snake_id(snake_data: object) -> object | None:
+    if not isinstance(snake_data, dict):
+        return None
+    snake_id = snake_data.get("id")
+    return snake_id if snake_id not in {None, ""} else None
+
+
+def is_playable_snake_frame(data: dict[str, object]) -> bool:
+    snake_data = data.get("my_snake")
+    if not isinstance(snake_data, dict) or browser_snake_id(snake_data) is None:
+        return False
+    if snake_data.get("dead") is True:
+        return False
+    if snake_data.get("alive") is False:
+        return False
+    if snake_data.get("playing") is False:
+        return False
+    return True
+
+
+def active_recording_source(runtime_state: dict[str, object]) -> str | None:
+    session = runtime_state.get("recording_session")
+    if not isinstance(session, dict):
+        return None
+    source = session.get("recording_source")
+    return str(source) if source is not None else None
+
+
+def recording_response_fields(runtime_state: dict[str, object]) -> dict[str, object]:
+    session = runtime_state.get("recording_session")
+    result = runtime_state.get("last_recording_result")
+    recording_path = None
+    if isinstance(session, dict):
+        recording_path = str(session.get("path"))
+    elif isinstance(result, dict):
+        recording_path = result.get("path")
+    return {
+        "recording_enabled": runtime_state.get("recording_enabled") is True,
+        "recording_path": recording_path,
+        "recording_source": active_recording_source(runtime_state),
+        "recording_snake_id": runtime_state.get("recording_snake_id"),
+    }
+
+
+def auto_recording_stop_reason(runtime_state: dict[str, object], data: dict[str, object]) -> str | None:
+    if active_recording_source(runtime_state) != "auto":
+        return None
+    session_event = data.get("session_event") if isinstance(data.get("session_event"), dict) else None
+    if session_event is not None and session_event.get("type") == "death":
+        return "death_event"
+    snake_data = data.get("my_snake")
+    if not isinstance(snake_data, dict):
+        runtime_state["recording_missing_frame_count"] = int(
+            runtime_state.get("recording_missing_frame_count", 0)
+        ) + 1
+        if runtime_state["recording_missing_frame_count"] >= 1:
+            return "start_screen_or_not_playing"
+        return None
+    runtime_state["recording_missing_frame_count"] = 0
+    if snake_data.get("dead") is True:
+        return "dead_flag"
+    if snake_data.get("alive") is False:
+        return "alive_false"
+    if snake_data.get("playing") is False:
+        return "start_screen_or_not_playing"
+    snake_id = browser_snake_id(snake_data)
+    recording_snake_id = runtime_state.get("recording_snake_id")
+    if recording_snake_id is not None and snake_id is not None and snake_id != recording_snake_id:
+        return "snake_id_changed"
+    return None
+
+
+def start_auto_recording_if_needed(runtime_state: dict[str, object], data: dict[str, object]) -> bool:
+    if runtime_state.get("auto_recording_enabled") is not True:
+        return False
+    if runtime_state.get("manual_recording_override") is True:
+        return False
+    if isinstance(runtime_state.get("recording_session"), dict):
+        return False
+    if not is_playable_snake_frame(data):
+        return False
+    snake_id = browser_snake_id(data.get("my_snake"))
+    session = start_recording_session(
+        runtime_state,
+        source="bot_control",
+        recording_source="auto",
+    )
+    runtime_state["recording_enabled"] = True
+    runtime_state["recording_snake_id"] = snake_id
+    runtime_state["recording_missing_frame_count"] = 0
+    print(f"Auto recording start trigger: playable_snake snake_id={snake_id}")
+    print(f"Auto session recording started: {session['path']} snake_id={snake_id}")
+    return True
+
+
+def finalize_auto_recording_if_needed(
+    runtime_state: dict[str, object],
+    data: dict[str, object],
+    *,
+    decision: dict[str, object] | None = None,
+    action: dict[str, object] | None = None,
+) -> dict[str, object] | None:
+    reason = auto_recording_stop_reason(runtime_state, data)
+    if reason is None:
+        return None
+    print(f"Auto recording stop trigger: {reason}")
+    event = data.get("session_event") if isinstance(data.get("session_event"), dict) else None
+    if event is None:
+        event = {
+            "type": "auto_recording_stop",
+            "reason": reason,
+            "snake_id": runtime_state.get("recording_snake_id"),
+        }
+    append_recording_record(
+        runtime_state,
+        raw_data=data,
+        decision=decision,
+        action=action,
+        event=event,
+    )
+    runtime_state["recording_enabled"] = False
+    return finalize_recording_session(runtime_state, reason=reason)
 
 
 def persist_runtime_stats(runtime_state: dict[str, object], *, closed_at: str | None = None) -> dict[str, object]:
@@ -837,7 +981,11 @@ async def bot_handler(websocket, runtime_state: dict[str, object]):
                 "recording_enabled": runtime_state.get("recording_enabled") is True,
                 "observe_only": not bot_enabled,
                 "behavior_mode": behavior_mode,
+                "recording_started": False,
+                "recording_stopped": False,
+                "recording_stop_reason": None,
             }
+            response.update(recording_response_fields(runtime_state))
             if data.get("control_event_id") is not None:
                 response["control_event_id"] = data.get("control_event_id")
 
@@ -885,6 +1033,12 @@ async def bot_handler(websocket, runtime_state: dict[str, object]):
                         True,
                         source="bot_control" if bot_enabled else "manual_control",
                     )
+                    session = runtime_state.get("recording_session")
+                    if isinstance(session, dict):
+                        response["recording_started"] = True
+                        response["recording_path"] = str(session.get("path"))
+                        response["recording_source"] = "manual"
+                        print(f"Manual recording started: {session.get('path')}")
                     print(
                         "Manual recording state: "
                         f"{'ON' if runtime_state.get('recording_enabled') is True else 'OFF'}"
@@ -899,11 +1053,31 @@ async def bot_handler(websocket, runtime_state: dict[str, object]):
                     if recording_result is not None:
                         response["recording_stopped"] = True
                         response["recording_path"] = recording_result["path"]
+                        response["recording_source"] = recording_result.get("recording_source")
+                        response["recording_stop_reason"] = recording_result["reason"]
+                        print(
+                            f"Manual recording stopped: {recording_result['path']} "
+                            f"({recording_result['frames_written']} records, "
+                            f"reason={recording_result['reason']})"
+                        )
                     else:
                         print("Manual recording stop requested, but no active session was open.")
                 response["recording_enabled"] = runtime_state.get("recording_enabled") is True
 
-            if session_event is not None:
+            auto_stop_result = finalize_auto_recording_if_needed(runtime_state, data)
+            if auto_stop_result is not None:
+                response["recording_stopped"] = True
+                response["recording_path"] = auto_stop_result["path"]
+                response["recording_source"] = auto_stop_result.get("recording_source")
+                response["recording_stop_reason"] = auto_stop_result["reason"]
+            auto_started = start_auto_recording_if_needed(runtime_state, data)
+            if auto_started:
+                session = runtime_state.get("recording_session")
+                response["recording_started"] = True
+                response["recording_source"] = "auto"
+                response["recording_path"] = str(session.get("path")) if isinstance(session, dict) else None
+
+            if session_event is not None and auto_stop_result is None:
                 append_recording_record(
                     runtime_state,
                     raw_data=data,
@@ -918,6 +1092,13 @@ async def bot_handler(websocket, runtime_state: dict[str, object]):
             map_radius = finite_number_or_none(data.get("map_radius")) or 40000.0
 
             if not my_snake_data:
+                response.update(recording_response_fields(runtime_state))
+                stopped_result = recording_result or auto_stop_result
+                if stopped_result is not None:
+                    response["recording_stopped"] = True
+                    response["recording_path"] = stopped_result["path"]
+                    response["recording_source"] = stopped_result.get("recording_source")
+                    response["recording_stop_reason"] = stopped_result["reason"]
                 await websocket.send(json.dumps(response))
                 continue
 
@@ -996,6 +1177,20 @@ async def bot_handler(websocket, runtime_state: dict[str, object]):
             else:
                 response["decision"] = None
 
+            response.update(recording_response_fields(runtime_state))
+            if auto_stop_result is not None:
+                response["recording_stopped"] = True
+                response["recording_path"] = auto_stop_result["path"]
+                response["recording_source"] = auto_stop_result.get("recording_source")
+                response["recording_stop_reason"] = auto_stop_result["reason"]
+            elif recording_result is not None:
+                response["recording_stopped"] = True
+                response["recording_path"] = recording_result["path"]
+                response["recording_source"] = recording_result.get("recording_source")
+                response["recording_stop_reason"] = recording_result["reason"]
+            if auto_started:
+                response["recording_started"] = True
+                response["recording_source"] = "auto"
             await websocket.send(json.dumps(response))
 
     except websockets.exceptions.ConnectionClosed:
@@ -1021,6 +1216,10 @@ async def main():
     print(f"Live run id: {manifest['run_id']}")
     print(f"Manifest: {manifest_path}")
     print(f"Telemetry: {telemetry_path}")
+    print(
+        "Auto recording: "
+        f"{'enabled' if runtime_state.get('auto_recording_enabled') is True else 'disabled'}"
+    )
     async with websockets.serve(
         lambda ws: bot_handler(ws, runtime_state),
         "localhost",

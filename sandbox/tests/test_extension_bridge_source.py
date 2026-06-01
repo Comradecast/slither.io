@@ -4,15 +4,20 @@ from sandbox.extension_bridge.bot_bridge import (
     _build_compact_record,
     activate_runtime_client,
     apply_runtime_behavior_mode,
+    auto_recording_stop_reason,
     client_recording_protocol_version,
     enemy_snakes_from_browser_payloads,
     finalize_recording_session,
+    finalize_auto_recording_if_needed,
     food_from_browser_payload,
     has_supported_recording_protocol,
     is_explicit_recording_control,
     is_active_runtime_client,
+    is_playable_snake_frame,
+    recording_response_fields,
     set_recording_enabled,
     snake_from_browser_payload,
+    start_auto_recording_if_needed,
 )
 
 
@@ -35,10 +40,33 @@ def _runtime_state(tmp_path: Path) -> dict[str, object]:
         "last_recording_result": None,
         "recording_enabled": False,
         "recording_snake_id": None,
+        "auto_recording_enabled": True,
+        "manual_recording_override": False,
+        "recording_missing_frame_count": 0,
         "behavior_mode": "normal",
         "active_client_id": None,
         "next_client_id": 0,
         "warned_unsupported_recording_clients": set(),
+    }
+
+
+def _playable_frame(snake_id: object = "snake-live") -> dict[str, object]:
+    return {
+        "client_runtime": {"recording_protocol_version": 2},
+        "my_snake": {
+            "id": snake_id,
+            "x": 10.0,
+            "y": 20.0,
+            "angle": 0.0,
+            "mass": 42.0,
+            "dead": False,
+            "alive": None,
+            "playing": True,
+        },
+        "snakes": [],
+        "foods": [],
+        "map_radius": 0.0,
+        "control": {"bot_enabled": True, "recording_enabled": False},
     }
 
 
@@ -102,6 +130,130 @@ def test_repeated_recording_true_packets_do_not_create_multiple_sessions(tmp_pat
     assert len(list((tmp_path / "reports" / "session_recordings").glob("*.jsonl"))) == 1
 
 
+def test_auto_recording_starts_when_playable_snake_appears(tmp_path):
+    state = _runtime_state(tmp_path)
+
+    started = start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+
+    assert started is True
+    assert state["recording_enabled"] is True
+    assert state["recording_snake_id"] == "auto-1"
+    assert state["recording_session"]["recording_source"] == "auto"
+    assert Path(state["recording_session"]["path"]).exists()
+
+
+def test_auto_recording_does_not_start_when_snake_not_playable(tmp_path):
+    state = _runtime_state(tmp_path)
+    frame = _playable_frame("auto-1")
+    frame["my_snake"]["playing"] = False
+
+    assert is_playable_snake_frame(frame) is False
+    assert start_auto_recording_if_needed(state, frame) is False
+    assert state["recording_session"] is None
+
+
+def test_death_event_finalizes_auto_recording_and_preserves_path(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    path = str(state["recording_session"]["path"])
+    death_frame = {
+        "client_runtime": {"recording_protocol_version": 2},
+        "my_snake": None,
+        "snakes": [],
+        "foods": [],
+        "session_event": {"type": "death", "snake_id": "auto-1"},
+    }
+
+    result = finalize_auto_recording_if_needed(state, death_frame)
+
+    assert result is not None
+    assert result["path"] == path
+    assert result["reason"] == "death_event"
+    assert result["recording_source"] == "auto"
+    assert Path(path).exists()
+    assert state["recording_session"] is None
+
+
+def test_snake_id_change_finalizes_auto_recording(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+
+    result = finalize_auto_recording_if_needed(state, _playable_frame("auto-2"))
+
+    assert result is not None
+    assert result["reason"] == "snake_id_changed"
+    assert state["recording_session"] is None
+
+
+def test_dead_or_alive_false_finalizes_auto_recording(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    dead_frame = _playable_frame("auto-1")
+    dead_frame["my_snake"]["dead"] = True
+
+    dead_result = finalize_auto_recording_if_needed(state, dead_frame)
+
+    assert dead_result is not None
+    assert dead_result["reason"] == "dead_flag"
+
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    not_alive_frame = _playable_frame("auto-1")
+    not_alive_frame["my_snake"]["alive"] = False
+
+    not_alive_result = finalize_auto_recording_if_needed(state, not_alive_frame)
+
+    assert not_alive_result is not None
+    assert not_alive_result["reason"] == "alive_false"
+
+
+def test_playing_false_after_active_session_finalizes_auto_recording(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    frame = _playable_frame("auto-1")
+    frame["my_snake"]["playing"] = False
+
+    result = finalize_auto_recording_if_needed(state, frame)
+
+    assert result is not None
+    assert result["reason"] == "start_screen_or_not_playing"
+
+
+def test_manual_recording_override_blocks_auto_start(tmp_path):
+    state = _runtime_state(tmp_path)
+
+    set_recording_enabled(state, True, source="bot_control")
+    session = state["recording_session"]
+    started = start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+
+    assert started is False
+    assert state["manual_recording_override"] is True
+    assert state["recording_session"] is session
+    assert state["recording_session"]["recording_source"] == "manual"
+
+
+def test_auto_stop_does_not_close_manual_recording(tmp_path):
+    state = _runtime_state(tmp_path)
+
+    set_recording_enabled(state, True, source="bot_control")
+    session = state["recording_session"]
+    result = finalize_auto_recording_if_needed(state, {"my_snake": None})
+
+    assert result is None
+    assert state["recording_session"] is session
+
+
+def test_recording_response_fields_include_diagnostics(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+
+    response = recording_response_fields(state)
+
+    assert response["recording_enabled"] is True
+    assert response["recording_path"] == str(state["recording_session"]["path"])
+    assert response["recording_source"] == "auto"
+    assert response["recording_snake_id"] == "auto-1"
+
+
 def test_repeated_recording_false_packets_do_not_finalize_repeatedly(tmp_path):
     state = _runtime_state(tmp_path)
 
@@ -161,16 +313,18 @@ def test_recording_control_requires_explicit_manual_recording_toggle():
     }) is False
 
 
-def test_bridge_source_only_manual_toggle_finalizes_recording():
+def test_bridge_source_auto_recording_finalizes_session_end():
     source = _source()
     handler_block = source[source.index("if is_explicit_recording_control(data):"):]
 
     assert "client_reports_recording_disabled" not in source
     assert "client_recording_disabled" not in source
-    assert "reason=\"death_event\"" not in handler_block
-    assert "reason=\"snake_id_changed\"" not in handler_block
     assert "death_inferred" not in handler_block
     assert "stop_reason=\"manual_stop\"" in handler_block
+    assert "finalize_auto_recording_if_needed" in handler_block
+    assert '"death_event"' in source
+    assert '"snake_id_changed"' in source
+    assert '"start_screen_or_not_playing"' in source
 
 
 def test_bridge_requires_versioned_recording_protocol():
@@ -214,6 +368,26 @@ def test_bridge_logs_manual_recording_toggle_receipts():
 
     assert "Manual recording toggle received:" in source
     assert "Manual recording stop requested, but no active session was open." in source
+
+
+def test_bridge_logs_auto_recording_lifecycle():
+    source = _source()
+
+    assert "Auto recording:" in source
+    assert "Auto recording start trigger:" in source
+    assert "Auto session recording started:" in source
+    assert "Auto recording stop trigger:" in source
+    assert "Auto session recording finished:" in source
+
+
+def test_bridge_response_source_includes_recording_diagnostics():
+    source = _source()
+
+    assert '"recording_source"' in source
+    assert '"recording_started"' in source
+    assert '"recording_stopped"' in source
+    assert '"recording_stop_reason"' in source
+    assert '"recording_snake_id"' in source
 
 
 def test_recording_session_creates_empty_file_on_start(tmp_path):
