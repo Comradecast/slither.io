@@ -93,6 +93,7 @@ The current telemetry slice computes:
   each sampled point
 - projected enemy head disks using captured velocity when available
 - turn-limited swept candidate trajectory samples at t0, t+1, t+3, t+6, and t+10
+- optional observed movement heading as the swept trajectory start heading
 - candidate-specific swept body/head/boundary/min clearance
 - radar/open-arc values as secondary diagnostics and low-weight score inputs
 - boundary forward distance
@@ -123,6 +124,12 @@ collision rejection, and no-safe-candidate ordering, so legacy/current
 clearance can override optimistic capsule geometry. Pressure telemetry uses
 body caution/danger/collision thresholds of 60/30/0 units and head thresholds
 of 80/50/0 units. Boost policy is unchanged.
+
+`v0.33.1` makes the active foundation use observed movement heading when
+available for short-horizon swept projection and turn-lag scoring. Candidate
+headings are still sampled broadly, but pressure frames add nearby reachable
+headings around the movement/current heading, penalize unreachable escapes, and
+avoid non-material heading flips relative to the prior geometry selection.
 
 ## Telemetry Fields
 
@@ -235,6 +242,20 @@ geometry_foundation_observed_movement_heading
 geometry_foundation_selected_vs_observed_heading_error
 geometry_foundation_selected_heading_reachable
 geometry_foundation_turn_lag_pressure
+geometry_foundation_turn_limited_heading
+geometry_foundation_effective_command_heading
+geometry_foundation_heading_error_from_observed
+geometry_foundation_heading_error_from_current
+geometry_foundation_max_reachable_turn
+geometry_foundation_reachable_within_horizon
+geometry_foundation_turn_lag_penalty
+geometry_foundation_reachable_candidate_count
+geometry_foundation_reachability_limited
+geometry_foundation_least_bad_reachability_used
+geometry_foundation_previous_selected_heading
+geometry_foundation_selected_heading_delta
+geometry_foundation_heading_flip_suppressed
+geometry_foundation_heading_flip_reason
 geometry_foundation_top_candidates
 geometry_foundation_rejected_count
 geometry_foundation_post_invariant_heading

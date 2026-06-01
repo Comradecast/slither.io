@@ -63,6 +63,7 @@ class BotController:
         self.geometry_foundation_controller = GeometryFoundationController()
         self.last_decision: dict | None = None
         self._previous_head_position: Vector2 | None = None
+        self._previous_geometry_heading: float | None = None
         self._escape_boost_frames = 0
         self._escape_boost_cooldown = 0
         self._projected_collision_chain_length = 0
@@ -258,7 +259,12 @@ class BotController:
     def _update_geometry_foundation(self, perception_state, tick: int = 0) -> BotAction:
         observed_movement_heading = self._observed_movement_heading(perception_state)
         intent = self.geometry_foundation_controller.derive_intent_context(perception_state)
-        geometry_decision = self.geometry_foundation_controller.decide(perception_state, intent)
+        geometry_decision = self.geometry_foundation_controller.decide(
+            perception_state,
+            intent,
+            observed_movement_heading=observed_movement_heading,
+            previous_selected_heading=self._previous_geometry_heading,
+        )
         invariant = self.geometry_foundation_controller.final_safety_invariant_check(
             perception_state,
             geometry_decision,
@@ -340,6 +346,7 @@ class BotController:
         self.snake.target_angle = action.target_angle
         self.snake.boosting = action.boost
         self._previous_head_position = perception_state.my_head.copy()
+        self._previous_geometry_heading = action.target_angle
         return action
 
     def _observed_movement_heading(self, perception_state) -> float | None:

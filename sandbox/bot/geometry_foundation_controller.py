@@ -52,6 +52,15 @@ class TrajectoryCandidate:
     legacy_head_clearance_used: bool = False
     effective_clearance_source: str | None = None
     clearance_pressure_level: str = "safe"
+    observed_movement_heading: float | None = None
+    turn_limited_heading: float | None = None
+    effective_command_heading: float | None = None
+    heading_error_from_observed: float | None = None
+    heading_error_from_current: float | None = None
+    max_reachable_turn: float | None = None
+    reachable_within_horizon: bool | None = None
+    turn_lag_penalty: float = 0.0
+    turn_lag_pressure: str | None = None
 
 
 @dataclass(frozen=True)
@@ -69,6 +78,15 @@ class GeometryDecision:
     total_score: float
     no_safe_candidate: bool = False
     emergency_selection_reason: str | None = None
+    observed_movement_heading: float | None = None
+    previous_selected_heading: float | None = None
+    reachable_candidate_count: int = 0
+    max_reachable_turn: float | None = None
+    reachability_limited: bool = False
+    least_bad_reachability_used: bool = False
+    heading_flip_suppressed: bool = False
+    heading_flip_reason: str | None = None
+    selected_heading_delta: float | None = None
 
 
 @dataclass(frozen=True)
@@ -112,6 +130,13 @@ class GeometryFoundationController:
     COLLISION_PENALTY = 8000.0
     DEEP_NEGATIVE_PENALTY = 4000.0
     DANGER_BUFFER_PENALTY_PER_UNIT = 90.0
+    REACHABILITY_HORIZON_SAMPLES = 3
+    HEADING_FLIP_SUPPRESS_THRESHOLD = math.pi / 2
+    HEADING_FLIP_MATERIAL_CLEARANCE_DELTA = 30.0
+    W_TURN_LAG_SAFE = 45.0
+    W_TURN_LAG_CAUTION = 900.0
+    W_TURN_LAG_DANGER = 2600.0
+    W_TURN_LAG_COLLISION = 4200.0
 
     def __init__(
         self,
@@ -148,14 +173,36 @@ class GeometryFoundationController:
             )
         return IntentContext(kind="recover", reason="default_clearance_recovery")
 
-    def decide(self, perception_state, intent: IntentContext | None = None) -> GeometryDecision:
+    def decide(
+        self,
+        perception_state,
+        intent: IntentContext | None = None,
+        *,
+        observed_movement_heading: float | None = None,
+        previous_selected_heading: float | None = None,
+    ) -> GeometryDecision:
         intent = intent or self.derive_intent_context(perception_state)
-        headings = self.candidate_headings(perception_state, intent)
-        analysis = self.analyzer.analyze(perception_state, headings)
+        movement_heading = self._movement_heading_or_current(
+            perception_state,
+            observed_movement_heading,
+        )
+        pre_pressure = self._current_clearance_pressure_level(perception_state)
+        headings = self.candidate_headings(
+            perception_state,
+            intent,
+            movement_heading=movement_heading,
+            pressure_level=pre_pressure,
+        )
+        analysis = self.analyzer.analyze(
+            perception_state,
+            headings,
+            start_heading=movement_heading,
+        )
         samples_by_heading = {
             round(candidate.heading, 10): self.analyzer.swept_trajectory_clearance(
                 perception_state,
                 candidate.heading,
+                start_heading=movement_heading,
             ).samples
             for candidate in analysis.candidate_geometry
         }
@@ -165,6 +212,8 @@ class GeometryFoundationController:
                 intent,
                 candidate,
                 samples_by_heading.get(round(candidate.heading, 10), ()),
+                movement_heading=movement_heading,
+                observed_movement_heading=observed_movement_heading,
             )
             for candidate in analysis.candidate_geometry
         )
@@ -183,12 +232,27 @@ class GeometryFoundationController:
                     item.rejection_reason is not None,
                     -item.total_score,
                     -self._finite_or_default(item.min_total_clearance, -9999.0),
-                    abs(LiveGeometryAnalyzer.normalize_angle(item.heading - perception_state.my_angle)),
+                    item.reachable_within_horizon is False,
+                    item.turn_lag_penalty,
+                    abs(LiveGeometryAnalyzer.normalize_angle(item.heading - movement_heading)),
                 ),
             )
             emergency_selection_reason = None
         selected = ranked[0]
+        selected, flip_suppressed, flip_reason = self._suppress_heading_flip(
+            selected,
+            ranked,
+            previous_selected_heading,
+        )
         rejected = tuple(candidate for candidate in candidates if candidate.rejection_reason)
+        reachable_candidate_count = sum(
+            1 for candidate in candidates if candidate.reachable_within_horizon is True
+        )
+        selected_heading_delta = (
+            abs(LiveGeometryAnalyzer.normalize_angle(selected.heading - previous_selected_heading))
+            if isinstance(previous_selected_heading, (int, float))
+            else None
+        )
         return GeometryDecision(
             heading=selected.heading,
             boost=selected.boost,
@@ -203,6 +267,15 @@ class GeometryFoundationController:
             total_score=selected.total_score,
             no_safe_candidate=no_safe_candidate,
             emergency_selection_reason=emergency_selection_reason,
+            observed_movement_heading=observed_movement_heading,
+            previous_selected_heading=previous_selected_heading,
+            reachable_candidate_count=reachable_candidate_count,
+            max_reachable_turn=self._max_reachable_turn(),
+            reachability_limited=any(candidate.reachable_within_horizon is False for candidate in candidates),
+            least_bad_reachability_used=no_safe_candidate,
+            heading_flip_suppressed=flip_suppressed,
+            heading_flip_reason=flip_reason,
+            selected_heading_delta=selected_heading_delta,
         )
 
     def final_safety_invariant_check(
@@ -238,12 +311,27 @@ class GeometryFoundationController:
             selected_candidate=final_candidate,
         )
 
-    def candidate_headings(self, perception_state, intent: IntentContext) -> list[float]:
+    def candidate_headings(
+        self,
+        perception_state,
+        intent: IntentContext,
+        *,
+        movement_heading: float | None = None,
+        pressure_level: str = "safe",
+    ) -> list[float]:
         headings = [
             index * math.tau / self.SAMPLE_COUNT
             for index in range(self.SAMPLE_COUNT)
         ]
         headings.append(perception_state.my_angle)
+        start_heading = self._movement_heading_or_current(perception_state, movement_heading)
+        headings.append(start_heading)
+        if pressure_level in {"caution", "danger", "collision"}:
+            turn_step = LiveGeometryAnalyzer.MAX_TURN_RADIANS_PER_SAMPLE
+            max_turn = self._max_reachable_turn()
+            for delta in (-turn_step, turn_step, -2.0 * turn_step, 2.0 * turn_step, -max_turn, max_turn):
+                headings.append(LiveGeometryAnalyzer.normalize_angle(start_heading + delta))
+                headings.append(LiveGeometryAnalyzer.normalize_angle(perception_state.my_angle + delta))
         if intent.target_x is not None and intent.target_y is not None:
             headings.append(math.atan2(
                 intent.target_y - perception_state.my_head.y,
@@ -252,7 +340,11 @@ class GeometryFoundationController:
         if perception_state.boundary_distance < self.BOUNDARY_LOW_CLEARANCE * 2:
             headings.append(math.atan2(-perception_state.my_head.y, -perception_state.my_head.x))
 
-        base_analysis = self.analyzer.analyze(perception_state, headings)
+        base_analysis = self.analyzer.analyze(
+            perception_state,
+            headings,
+            start_heading=start_heading,
+        )
         if base_analysis.largest_open_arc.center_heading is not None:
             headings.append(base_analysis.largest_open_arc.center_heading)
         if base_analysis.candidate_geometry:
@@ -329,6 +421,20 @@ class GeometryFoundationController:
                 decision.heading,
                 observed_movement_heading,
             ),
+            "geometry_foundation_turn_limited_heading": selected.turn_limited_heading,
+            "geometry_foundation_effective_command_heading": selected.effective_command_heading,
+            "geometry_foundation_heading_error_from_observed": selected.heading_error_from_observed,
+            "geometry_foundation_heading_error_from_current": selected.heading_error_from_current,
+            "geometry_foundation_max_reachable_turn": selected.max_reachable_turn,
+            "geometry_foundation_reachable_within_horizon": selected.reachable_within_horizon,
+            "geometry_foundation_turn_lag_penalty": selected.turn_lag_penalty,
+            "geometry_foundation_reachable_candidate_count": decision.reachable_candidate_count,
+            "geometry_foundation_reachability_limited": decision.reachability_limited,
+            "geometry_foundation_least_bad_reachability_used": decision.least_bad_reachability_used,
+            "geometry_foundation_previous_selected_heading": decision.previous_selected_heading,
+            "geometry_foundation_selected_heading_delta": decision.selected_heading_delta,
+            "geometry_foundation_heading_flip_suppressed": decision.heading_flip_suppressed,
+            "geometry_foundation_heading_flip_reason": decision.heading_flip_reason,
             "geometry_foundation_top_candidates": [
                 self.compact_candidate(candidate)
                 for candidate in decision.top_candidates
@@ -370,6 +476,15 @@ class GeometryFoundationController:
             "legacy_head_clearance_used": candidate.legacy_head_clearance_used,
             "effective_clearance_source": candidate.effective_clearance_source,
             "clearance_pressure_level": candidate.clearance_pressure_level,
+            "observed_movement_heading": candidate.observed_movement_heading,
+            "turn_limited_heading": candidate.turn_limited_heading,
+            "effective_command_heading": candidate.effective_command_heading,
+            "heading_error_from_observed": candidate.heading_error_from_observed,
+            "heading_error_from_current": candidate.heading_error_from_current,
+            "max_reachable_turn": candidate.max_reachable_turn,
+            "reachable_within_horizon": candidate.reachable_within_horizon,
+            "turn_lag_penalty": candidate.turn_lag_penalty,
+            "turn_lag_pressure": candidate.turn_lag_pressure,
             "survival_score": candidate.survival_score,
             "intent_score": candidate.intent_score,
             "turn_cost_score": candidate.turn_cost_score,
@@ -383,6 +498,9 @@ class GeometryFoundationController:
         intent: IntentContext,
         candidate: CandidateGeometry,
         samples: tuple[TrajectorySample, ...],
+        *,
+        movement_heading: float | None = None,
+        observed_movement_heading: float | None = None,
     ) -> TrajectoryCandidate:
         min_total = candidate.swept_min_total_clearance
         min_body = candidate.swept_min_body_clearance
@@ -413,9 +531,16 @@ class GeometryFoundationController:
             survival_score -= self.COLLISION_PENALTY
         if self._less_than(min_total, -perception_state.my_radius):
             survival_score -= self.DEEP_NEGATIVE_PENALTY
+        reachability = self._reachability_metrics(
+            perception_state,
+            candidate.heading,
+            movement_heading,
+            self._clearance_pressure_level(min_body, min_head),
+        )
+        survival_score -= reachability["turn_lag_penalty"]
         intent_score = self._intent_score(perception_state, intent, candidate)
         turn_cost_score = -abs(
-            LiveGeometryAnalyzer.normalize_angle(candidate.heading - perception_state.my_angle)
+            LiveGeometryAnalyzer.normalize_angle(candidate.heading - reachability["movement_heading"])
         ) * self.W_TURN_COST
         diagnostic_score = (
             candidate.open_arc_alignment_score * self.W_DIAGNOSTIC
@@ -452,6 +577,19 @@ class GeometryFoundationController:
             legacy_head_clearance_used=bool(effective["legacy_head_used"]),
             effective_clearance_source=effective["source"],
             clearance_pressure_level=self._clearance_pressure_level(min_body, min_head),
+            observed_movement_heading=observed_movement_heading,
+            turn_limited_heading=reachability["turn_limited_heading"],
+            effective_command_heading=reachability["turn_limited_heading"],
+            heading_error_from_observed=(
+                reachability["heading_error_from_movement"]
+                if isinstance(observed_movement_heading, (int, float))
+                else None
+            ),
+            heading_error_from_current=reachability["heading_error_from_current"],
+            max_reachable_turn=reachability["max_reachable_turn"],
+            reachable_within_horizon=reachability["reachable"],
+            turn_lag_penalty=reachability["turn_lag_penalty"],
+            turn_lag_pressure=reachability["turn_lag_pressure"],
         )
 
     def _intent_score(self, perception_state, intent: IntentContext, candidate: CandidateGeometry) -> float:
@@ -494,14 +632,85 @@ class GeometryFoundationController:
             return "boundary_suicide"
         return None
 
-    def _least_bad_sort_key(self, candidate: TrajectoryCandidate) -> tuple[float, float, float, float, float]:
+    def _least_bad_sort_key(self, candidate: TrajectoryCandidate) -> tuple[float, float, float, float, float, float, float]:
         return (
             -self._finite_or_default(candidate.min_total_clearance, -9999.0),
+            candidate.reachable_within_horizon is False,
+            candidate.turn_lag_penalty,
             -self._finite_or_default(candidate.clearance_trend, -9999.0),
             -self._finite_or_default(candidate.min_body_clearance, -9999.0),
             -self._finite_or_default(candidate.min_head_clearance, -9999.0),
             -candidate.turn_cost_score,
         )
+
+    def _suppress_heading_flip(
+        self,
+        selected: TrajectoryCandidate,
+        ranked: list[TrajectoryCandidate],
+        previous_selected_heading: float | None,
+    ) -> tuple[TrajectoryCandidate, bool, str | None]:
+        if not isinstance(previous_selected_heading, (int, float)):
+            return selected, False, None
+        if selected.clearance_pressure_level not in {"danger", "collision"}:
+            return selected, False, None
+        selected_delta = abs(
+            LiveGeometryAnalyzer.normalize_angle(selected.heading - previous_selected_heading)
+        )
+        if selected_delta < self.HEADING_FLIP_SUPPRESS_THRESHOLD:
+            return selected, False, None
+        selected_clearance = self._finite_or_default(selected.min_total_clearance, -9999.0)
+        for candidate in ranked:
+            if candidate is selected:
+                continue
+            if selected.rejection_reason is None and candidate.rejection_reason is not None:
+                continue
+            delta = abs(LiveGeometryAnalyzer.normalize_angle(candidate.heading - previous_selected_heading))
+            if delta >= self.HEADING_FLIP_SUPPRESS_THRESHOLD:
+                continue
+            candidate_clearance = self._finite_or_default(candidate.min_total_clearance, -9999.0)
+            if candidate_clearance < selected_clearance - self.HEADING_FLIP_MATERIAL_CLEARANCE_DELTA:
+                continue
+            if (
+                candidate.reachable_within_horizon is False
+                and selected.reachable_within_horizon is True
+            ):
+                continue
+            return candidate, True, "danger_pressure_heading_flip_suppressed"
+        return selected, False, None
+
+    def _reachability_metrics(
+        self,
+        perception_state,
+        target_heading: float,
+        movement_heading: float | None,
+        pressure_level: str,
+    ) -> dict[str, object]:
+        start_heading = self._movement_heading_or_current(perception_state, movement_heading)
+        max_turn = self._max_reachable_turn()
+        delta = LiveGeometryAnalyzer.normalize_angle(target_heading - start_heading)
+        clamped_delta = max(-max_turn, min(max_turn, delta))
+        error_from_movement = abs(delta)
+        error_from_current = abs(
+            LiveGeometryAnalyzer.normalize_angle(target_heading - perception_state.my_angle)
+        )
+        reachable = error_from_movement <= max_turn
+        excess_turn = max(0.0, error_from_movement - max_turn)
+        pressure_weight = {
+            "collision": self.W_TURN_LAG_COLLISION,
+            "danger": self.W_TURN_LAG_DANGER,
+            "caution": self.W_TURN_LAG_CAUTION,
+            "safe": self.W_TURN_LAG_SAFE,
+        }.get(pressure_level, self.W_TURN_LAG_SAFE)
+        return {
+            "movement_heading": start_heading,
+            "turn_limited_heading": LiveGeometryAnalyzer.normalize_angle(start_heading + clamped_delta),
+            "heading_error_from_movement": error_from_movement,
+            "heading_error_from_current": error_from_current,
+            "max_reachable_turn": max_turn,
+            "reachable": reachable,
+            "turn_lag_penalty": excess_turn * pressure_weight,
+            "turn_lag_pressure": self._turn_lag_pressure(target_heading, start_heading),
+        }
 
     def _best_materially_safer_candidate(
         self,
@@ -551,6 +760,22 @@ class GeometryFoundationController:
                 candidate.swept_min_total_clearance,
                 9999.0,
             ) >= GeometryFoundationController.SAFE_CLEARANCE
+        )
+
+    @classmethod
+    def _max_reachable_turn(cls) -> float:
+        return LiveGeometryAnalyzer.MAX_TURN_RADIANS_PER_SAMPLE * cls.REACHABILITY_HORIZON_SAMPLES
+
+    @staticmethod
+    def _movement_heading_or_current(perception_state, movement_heading: float | None) -> float:
+        if isinstance(movement_heading, (int, float)) and math.isfinite(float(movement_heading)):
+            return LiveGeometryAnalyzer.normalize_angle(float(movement_heading))
+        return perception_state.my_angle
+
+    def _current_clearance_pressure_level(self, perception_state) -> str:
+        return self._clearance_pressure_level(
+            self._nearest_body_clearance(perception_state),
+            self._nearest_head_clearance(perception_state),
         )
 
     @staticmethod

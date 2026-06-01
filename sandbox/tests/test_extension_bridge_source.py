@@ -352,6 +352,20 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
             "geometry_foundation_selected_vs_observed_heading_error": None,
             "geometry_foundation_selected_heading_reachable": None,
             "geometry_foundation_turn_lag_pressure": None,
+            "geometry_foundation_turn_limited_heading": 1.1,
+            "geometry_foundation_effective_command_heading": 1.1,
+            "geometry_foundation_heading_error_from_observed": 0.25,
+            "geometry_foundation_heading_error_from_current": 0.35,
+            "geometry_foundation_max_reachable_turn": 0.6,
+            "geometry_foundation_reachable_within_horizon": True,
+            "geometry_foundation_turn_lag_penalty": 0.0,
+            "geometry_foundation_reachable_candidate_count": 3,
+            "geometry_foundation_reachability_limited": True,
+            "geometry_foundation_least_bad_reachability_used": False,
+            "geometry_foundation_previous_selected_heading": 1.0,
+            "geometry_foundation_selected_heading_delta": 0.25,
+            "geometry_foundation_heading_flip_suppressed": False,
+            "geometry_foundation_heading_flip_reason": None,
             "geometry_foundation_rejected_count": 1,
             "geometry_foundation_post_invariant_heading": 1.25,
             "geometry_foundation_invariant_overridden": False,
@@ -388,6 +402,15 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
                     "legacy_head_clearance_used": False,
                     "effective_clearance_source": "legacy_body",
                     "clearance_pressure_level": "caution",
+                    "observed_movement_heading": 1.0,
+                    "turn_limited_heading": 1.1,
+                    "effective_command_heading": 1.1,
+                    "heading_error_from_observed": 0.25,
+                    "heading_error_from_current": 0.35,
+                    "max_reachable_turn": 0.6,
+                    "reachable_within_horizon": True,
+                    "turn_lag_penalty": 0.0,
+                    "turn_lag_pressure": "safe",
                     "survival_score": 820.0,
                     "intent_score": 40.0,
                     "turn_cost_score": -10.0,
@@ -551,6 +574,20 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["geometry_foundation_selected_vs_observed_heading_error"] is None
     assert record["geometry_foundation_selected_heading_reachable"] is None
     assert record["geometry_foundation_turn_lag_pressure"] is None
+    assert record["geometry_foundation_turn_limited_heading"] == 1.1
+    assert record["geometry_foundation_effective_command_heading"] == 1.1
+    assert record["geometry_foundation_heading_error_from_observed"] == 0.25
+    assert record["geometry_foundation_heading_error_from_current"] == 0.35
+    assert record["geometry_foundation_max_reachable_turn"] == 0.6
+    assert record["geometry_foundation_reachable_within_horizon"] is True
+    assert record["geometry_foundation_turn_lag_penalty"] == 0.0
+    assert record["geometry_foundation_reachable_candidate_count"] == 3
+    assert record["geometry_foundation_reachability_limited"] is True
+    assert record["geometry_foundation_least_bad_reachability_used"] is False
+    assert record["geometry_foundation_previous_selected_heading"] == 1.0
+    assert record["geometry_foundation_selected_heading_delta"] == 0.25
+    assert record["geometry_foundation_heading_flip_suppressed"] is False
+    assert record["geometry_foundation_heading_flip_reason"] is None
     assert record["geometry_foundation_rejected_count"] == 1
     assert record["geometry_foundation_post_invariant_heading"] == 1.25
     assert record["geometry_foundation_invariant_overridden"] is False
@@ -566,6 +603,8 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["geometry_foundation_top_candidates"][0]["current_clearance_included"] is True
     assert record["geometry_foundation_top_candidates"][0]["effective_total_clearance"] == 40.0
     assert record["geometry_foundation_top_candidates"][0]["effective_clearance_source"] == "legacy_body"
+    assert record["geometry_foundation_top_candidates"][0]["reachable_within_horizon"] is True
+    assert record["geometry_foundation_top_candidates"][0]["turn_lag_pressure"] == "safe"
     assert record["requested_heading_risk"] == 1.5
     assert record["final_heading_risk"] == 0.25
     assert record["fallback_materially_safer"] is False

@@ -9,7 +9,7 @@ from sandbox.bot.geometry_foundation_controller import (
     IntentContext,
     TrajectoryCandidate,
 )
-from sandbox.bot.live_geometry import CandidateGeometry
+from sandbox.bot.live_geometry import CandidateGeometry, LiveGeometryAnalysis, OpenArc
 from sandbox.bot.perception import PerceivedObstacle, PerceivedSnake, PerceptionState
 from sandbox.bot.strategy import StrategyMode, StrategyResult
 from sandbox.config import Config
@@ -94,6 +94,46 @@ def _candidate_geometry(
         current_total_clearance=total,
         current_clearance_included=True,
     )
+
+
+class _FixedHeadingController(GeometryFoundationController):
+    def __init__(self, analyzer, headings):
+        super().__init__(analyzer=analyzer)
+        self._headings = headings
+
+    def candidate_headings(self, perception_state, intent, **kwargs):
+        return list(self._headings)
+
+
+class _FixedGeometryAnalyzer:
+    def __init__(self, candidates):
+        self._candidates = {
+            round(candidate.heading, 10): candidate
+            for candidate in candidates
+        }
+
+    def analyze(self, perception, candidate_headings, *, start_heading=None):
+        candidates = tuple(
+            self._candidates[round(heading, 10)]
+            for heading in candidate_headings
+            if round(heading, 10) in self._candidates
+        )
+        return LiveGeometryAnalysis(
+            angular_sectors=(),
+            radar_rays=(),
+            largest_open_arc=OpenArc(None, 0.0, None, None, 0),
+            open_ray_fraction=1.0,
+            surround_pressure=0.0,
+            nearest_scale_body_clearance=None,
+            nearest_scale_head_clearance=None,
+            candidate_geometry=candidates,
+        )
+
+    def swept_trajectory_clearance(self, perception, heading, **kwargs):
+        class _Swept:
+            samples = ()
+
+        return _Swept()
 
 
 def test_geometry_foundation_controller_active_by_default():
@@ -294,6 +334,95 @@ def test_soft_danger_buffer_penalizes_near_zero_effective_clearance():
     assert tight.effective_body_clearance == pytest.approx(10.0)
     assert tight.clearance_pressure_level == "danger"
     assert tight.total_score < safe.total_score
+
+
+def test_turn_lag_blocks_unreachable_escape_under_danger_pressure():
+    perception = _perception_state()
+    unreachable = _candidate_geometry(heading=math.pi / 2, body=28.0, head=100.0, trend=0.0)
+    reachable = _candidate_geometry(heading=0.2, body=24.0, head=100.0, trend=0.0)
+    controller = _FixedHeadingController(
+        _FixedGeometryAnalyzer([unreachable, reachable]),
+        [unreachable.heading, reachable.heading],
+    )
+
+    decision = controller.decide(
+        perception,
+        IntentContext(kind="survive"),
+        observed_movement_heading=0.0,
+    )
+
+    assert decision.selected_candidate is not unreachable
+    assert decision.heading == pytest.approx(reachable.heading)
+    assert decision.selected_candidate.reachable_within_horizon is True
+    ranked_unreachable = next(
+        candidate
+        for candidate in decision.top_candidates
+        if math.isclose(candidate.heading, unreachable.heading)
+    )
+    assert ranked_unreachable.reachable_within_horizon is False
+    assert ranked_unreachable.turn_lag_penalty > 0.0
+
+
+def test_safe_cruising_can_still_choose_broader_unreachable_arc():
+    perception = _perception_state()
+    broad = _candidate_geometry(heading=math.pi / 2, body=220.0, head=220.0, trend=0.0)
+    nearby = _candidate_geometry(heading=0.2, body=80.0, head=80.0, trend=0.0)
+    controller = _FixedHeadingController(
+        _FixedGeometryAnalyzer([broad, nearby]),
+        [broad.heading, nearby.heading],
+    )
+
+    decision = controller.decide(
+        perception,
+        IntentContext(kind="recover"),
+        observed_movement_heading=0.0,
+    )
+
+    assert decision.heading == pytest.approx(broad.heading)
+    assert decision.selected_candidate.reachable_within_horizon is False
+    assert decision.selected_candidate.clearance_pressure_level == "safe"
+
+
+def test_no_safe_sort_uses_reachability_after_total_clearance():
+    perception = _perception_state()
+    unreachable = _candidate_geometry(heading=math.pi / 2, body=-10.0, head=100.0, trend=100.0)
+    reachable = _candidate_geometry(heading=0.2, body=-10.0, head=100.0, trend=-100.0)
+    controller = _FixedHeadingController(
+        _FixedGeometryAnalyzer([unreachable, reachable]),
+        [unreachable.heading, reachable.heading],
+    )
+
+    decision = controller.decide(
+        perception,
+        IntentContext(kind="survive"),
+        observed_movement_heading=0.0,
+    )
+
+    assert decision.no_safe_candidate is True
+    assert decision.least_bad_reachability_used is True
+    assert decision.heading == pytest.approx(reachable.heading)
+
+
+def test_danger_pressure_suppresses_nonmaterial_heading_flip():
+    perception = _perception_state()
+    flip = _candidate_geometry(heading=math.pi, body=28.0, head=100.0, trend=0.0)
+    steady = _candidate_geometry(heading=0.2, body=20.0, head=100.0, trend=0.0)
+    controller = _FixedHeadingController(
+        _FixedGeometryAnalyzer([flip, steady]),
+        [flip.heading, steady.heading],
+    )
+    controller.W_TURN_LAG_DANGER = 0.0
+
+    decision = controller.decide(
+        perception,
+        IntentContext(kind="survive"),
+        observed_movement_heading=0.0,
+        previous_selected_heading=0.0,
+    )
+
+    assert decision.heading == pytest.approx(steady.heading)
+    assert decision.heading_flip_suppressed is True
+    assert decision.heading_flip_reason == "danger_pressure_heading_flip_suppressed"
 
 
 def test_shadow_target_no_longer_owns_heading():

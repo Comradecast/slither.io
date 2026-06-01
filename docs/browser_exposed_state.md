@@ -248,6 +248,20 @@ geometry_foundation_observed_movement_heading
 geometry_foundation_selected_vs_observed_heading_error
 geometry_foundation_selected_heading_reachable
 geometry_foundation_turn_lag_pressure
+geometry_foundation_turn_limited_heading
+geometry_foundation_effective_command_heading
+geometry_foundation_heading_error_from_observed
+geometry_foundation_heading_error_from_current
+geometry_foundation_max_reachable_turn
+geometry_foundation_reachable_within_horizon
+geometry_foundation_turn_lag_penalty
+geometry_foundation_reachable_candidate_count
+geometry_foundation_reachability_limited
+geometry_foundation_least_bad_reachability_used
+geometry_foundation_previous_selected_heading
+geometry_foundation_selected_heading_delta
+geometry_foundation_heading_flip_suppressed
+geometry_foundation_heading_flip_reason
 geometry_foundation_top_candidates
 geometry_foundation_rejected_count
 geometry_foundation_post_invariant_heading
@@ -293,6 +307,15 @@ intent_score
 turn_cost_score
 total_score
 rejection_reason
+observed_movement_heading
+turn_limited_heading
+effective_command_heading
+heading_error_from_observed
+heading_error_from_current
+max_reachable_turn
+reachable_within_horizon
+turn_lag_penalty
+turn_lag_pressure
 ```
 
 `v0.33.0-geometry-foundation-effective-clearance` includes the current head
@@ -308,6 +331,12 @@ clearance, then turn cost. `BotController` records observed movement heading
 after it has a previous frame position; otherwise movement-heading fields are
 `None`. Geometry foundation remains active default and boost policy is
 unchanged.
+
+`v0.33.1-geometry-foundation-turn-reachability` uses observed movement heading
+as the short-horizon swept trajectory start when it is available. Compact
+recording now carries top-level and candidate-level reachability fields so
+official-game deaths can distinguish “selected a clear theoretical arc” from
+“selected a heading the snake could not physically reach in time.”
 
 `v0.32.0-live-geometry-controller` also adds telemetry-only geometry comparison
 fields. These do not change heading or boost authority:

@@ -352,6 +352,8 @@ class LiveGeometryAnalyzer:
         self,
         perception: PerceptionState,
         candidate_headings: list[float] | tuple[float, ...],
+        *,
+        start_heading: float | None = None,
     ) -> LiveGeometryAnalysis:
         obstacles = self.geometry_obstacles(perception)
         body_capsules = self.body_capsules(perception)
@@ -373,6 +375,7 @@ class LiveGeometryAnalyzer:
                 largest_open_arc=largest_open_arc,
                 body_capsules=body_capsules,
                 head_disks=head_disks,
+                start_heading=start_heading,
             )
             for heading in self._unique_headings(candidate_headings)
         )
@@ -519,6 +522,7 @@ class LiveGeometryAnalyzer:
         largest_open_arc: OpenArc | None = None,
         body_capsules: tuple[BodyCapsule, ...] | None = None,
         head_disks: tuple[HeadDisk, ...] | None = None,
+        start_heading: float | None = None,
     ) -> CandidateGeometry:
         obstacles = self.geometry_obstacles(perception) if obstacles is None else obstacles
         sectors = self._angular_sectors(obstacles) if sectors is None else sectors
@@ -531,6 +535,7 @@ class LiveGeometryAnalyzer:
             heading,
             body_capsules=body_capsules,
             head_disks=head_disks,
+            start_heading=start_heading,
         )
         projected = self._projected_clearance_from_swept(swept)
         radar_ray = self._nearest_radar_ray(heading, radar_rays)
@@ -541,7 +546,8 @@ class LiveGeometryAnalyzer:
             math.sin(heading),
         )
         open_arc_alignment_score = self._open_arc_alignment(heading, largest_open_arc)
-        turn_cost = abs(self.normalize_angle(heading - perception.my_angle))
+        movement_heading = perception.my_angle if start_heading is None else self.normalize_angle(start_heading)
+        turn_cost = abs(self.normalize_angle(heading - movement_heading))
         body_clearance = swept.min_body_clearance
         head_clearance = swept.min_head_clearance
         total_clearance = swept.min_total_clearance
@@ -621,6 +627,7 @@ class LiveGeometryAnalyzer:
         *,
         body_capsules: tuple[BodyCapsule, ...] | None = None,
         head_disks: tuple[HeadDisk, ...] | None = None,
+        start_heading: float | None = None,
     ) -> SweptTrajectoryClearance:
         body_capsules = self.body_capsules(perception) if body_capsules is None else body_capsules
         head_disks = self.head_disks(perception) if head_disks is None else head_disks
@@ -632,7 +639,11 @@ class LiveGeometryAnalyzer:
         speed = max(1.0, perception.my_speed)
         x = perception.my_head.x
         y = perception.my_head.y
-        current_heading = perception.my_angle
+        current_heading = (
+            perception.my_angle
+            if start_heading is None
+            else self.normalize_angle(float(start_heading))
+        )
         horizon_set = set(self.PROJECTED_CLEARANCE_HORIZONS)
         max_horizon = max(self.PROJECTED_CLEARANCE_HORIZONS)
         target_heading = self.normalize_angle(heading)

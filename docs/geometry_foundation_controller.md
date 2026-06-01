@@ -48,15 +48,17 @@ Candidate scoring is survival-first:
 ```text
 1. include current t0 clearance before future swept samples
 2. combine trusted clearance sources into effective clearance
-3. reject collision-imminent or boundary-suicide candidates
-4. min effective total clearance
-5. min effective body clearance
-6. min effective head clearance
-7. effective boundary clearance
-8. clearance trend
-9. intent bias
-10. turn cost
-11. radar/open-arc diagnostic bias
+3. project swept clearance from observed movement heading when available
+4. penalize headings not reachable within the short turn horizon under pressure
+5. reject collision-imminent or boundary-suicide candidates
+6. min effective total clearance
+7. min effective body clearance
+8. min effective head clearance
+9. effective boundary clearance
+10. clearance trend
+11. intent bias
+12. turn cost
+13. radar/open-arc diagnostic bias
 ```
 
 Food and turn cost cannot outrank survival. Radar/open-arc values remain useful
@@ -97,6 +99,18 @@ BODY_DANGER_CLEARANCE = 30.0
 HEAD_DANGER_CLEARANCE = 50.0
 TOTAL_DANGER_CLEARANCE = 30.0
 ```
+
+When `BotController` has an observed movement heading from the prior frame, the
+active controller starts turn-limited swept trajectory projection from that
+movement heading rather than assuming an instant snap from `my_angle` to the
+candidate heading. Under caution, danger, and collision pressure, candidates
+that require more than the short reachability horizon are penalized before
+intent and diagnostics. Safe cruising still allows broad turns when their
+clearance advantage is large enough.
+
+During danger/collision pressure, the controller also suppresses abrupt selected
+heading flips relative to the prior geometry heading unless the flip is
+materially safer. This is a geometric ranking guard, not a mode or cooldown.
 
 ## Intent Bias
 
@@ -153,10 +167,12 @@ ordering:
 
 ```text
 1. highest min_total_clearance
-2. best clearance_trend
-3. highest min_body_clearance
-4. highest min_head_clearance
-5. lowest turn cost
+2. reachable within the short turn horizon
+3. lowest turn-lag penalty
+4. best clearance_trend
+5. highest min_body_clearance
+6. highest min_head_clearance
+7. lowest turn cost
 ```
 
 Telemetry marks this with `geometry_foundation_no_safe_candidate = true` and
@@ -202,6 +218,20 @@ geometry_foundation_observed_movement_heading
 geometry_foundation_selected_vs_observed_heading_error
 geometry_foundation_selected_heading_reachable
 geometry_foundation_turn_lag_pressure
+geometry_foundation_turn_limited_heading
+geometry_foundation_effective_command_heading
+geometry_foundation_heading_error_from_observed
+geometry_foundation_heading_error_from_current
+geometry_foundation_max_reachable_turn
+geometry_foundation_reachable_within_horizon
+geometry_foundation_turn_lag_penalty
+geometry_foundation_reachable_candidate_count
+geometry_foundation_reachability_limited
+geometry_foundation_least_bad_reachability_used
+geometry_foundation_previous_selected_heading
+geometry_foundation_selected_heading_delta
+geometry_foundation_heading_flip_suppressed
+geometry_foundation_heading_flip_reason
 geometry_foundation_top_candidates
 geometry_foundation_rejected_count
 geometry_foundation_post_invariant_heading

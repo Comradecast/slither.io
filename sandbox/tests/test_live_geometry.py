@@ -136,6 +136,21 @@ def test_swept_trajectory_honors_turn_rate_instead_of_instant_reversal():
     assert reversal.min_body_clearance < 30.0
 
 
+def test_swept_trajectory_can_start_from_observed_movement_heading():
+    analyzer = LiveGeometryAnalyzer()
+    perception = _state(my_angle=math.pi / 2, obstacles=[_body(30.0, 0.0)])
+
+    movement_based = analyzer.swept_trajectory_clearance(
+        perception,
+        math.pi,
+        start_heading=0.0,
+    )
+
+    assert movement_based.samples[0].heading == pytest.approx(0.0)
+    assert movement_based.samples[1].x > 0.0
+    assert movement_based.samples[-1].heading != pytest.approx(math.pi)
+
+
 def test_swept_trajectory_includes_current_t0_clearance():
     analyzer = LiveGeometryAnalyzer()
     perception = _state(obstacles=[_body(-12.0, 0.0)], my_speed=200.0)
