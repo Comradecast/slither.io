@@ -680,6 +680,12 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
             "geometry_foundation_invariant_overridden": False,
             "geometry_foundation_invariant_reason": None,
             "geometry_foundation_fallback_materially_safer": False,
+            "geometry_foundation_selected_boost_requested": True,
+            "geometry_foundation_selected_boost_allowed": False,
+            "geometry_foundation_boost_safety_reason": "boost_mass_reserve",
+            "geometry_foundation_final_boost": False,
+            "geometry_foundation_boost_denied": True,
+            "geometry_foundation_boost_denial_reason": "boost_safety_rejected",
             "legacy_controller_enabled_for_telemetry": True,
             "legacy_strategy_mode": "shadow_target",
             "legacy_requested_heading": 0.25,
@@ -901,6 +907,12 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["geometry_foundation_post_invariant_heading"] == 1.25
     assert record["geometry_foundation_invariant_overridden"] is False
     assert record["geometry_foundation_fallback_materially_safer"] is False
+    assert record["geometry_foundation_selected_boost_requested"] is True
+    assert record["geometry_foundation_selected_boost_allowed"] is False
+    assert record["geometry_foundation_boost_safety_reason"] == "boost_mass_reserve"
+    assert record["geometry_foundation_final_boost"] is False
+    assert record["geometry_foundation_boost_denied"] is True
+    assert record["geometry_foundation_boost_denial_reason"] == "boost_safety_rejected"
     assert record["legacy_controller_enabled_for_telemetry"] is True
     assert record["legacy_strategy_mode"] == "shadow_target"
     assert record["legacy_safety_gate_reason"] == "projected_collision"

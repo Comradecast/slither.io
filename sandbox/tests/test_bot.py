@@ -83,6 +83,23 @@ def test_geometry_foundation_boost_authority_is_explicit_source():
     assert "self._update_escape_boost_state(action.boost, geometry_decision.boost)" in geometry_block
 
 
+def test_geometry_foundation_last_decision_includes_boost_telemetry_fields():
+    snake = Snake(1, 0, 0, 0)
+    controller = BotController(snake)
+    action = controller.update([snake], [])
+    decision = controller.last_decision
+
+    assert decision["controller_architecture"] == "geometry_foundation"
+    assert decision["geometry_foundation_selected_boost_requested"] is False
+    assert decision["geometry_foundation_selected_boost_allowed"] is False
+    assert decision["geometry_foundation_boost_safety_reason"] is None
+    assert decision["geometry_foundation_final_boost"] is action.boost
+    assert decision["geometry_foundation_boost_denied"] is False
+    assert decision["geometry_foundation_boost_denial_reason"] is None
+    assert decision["requested_boost"] is False
+    assert decision["final_boost"] is False
+
+
 def test_perception_includes_snake_state():
     s = Snake(1, 100, 200, 1.5)
     p = Perception()

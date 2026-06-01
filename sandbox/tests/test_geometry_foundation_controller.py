@@ -12,6 +12,7 @@ from sandbox.bot.geometry_foundation_controller import (
 )
 from sandbox.bot.live_geometry import CandidateGeometry, LiveGeometryAnalysis, OpenArc
 from sandbox.bot.perception import PerceivedObstacle, PerceivedSnake, PerceptionState
+from sandbox.bot.safety_gate import BoostSafetyResult
 from sandbox.bot.strategy import StrategyMode, StrategyResult
 from sandbox.config import Config
 from sandbox.food import FoodItem
@@ -56,6 +57,9 @@ def test_final_invariant_owns_geometry_boost_authority_source():
     assert "reason = boost_safety.reason" in invariant_block
     assert '"geometry_foundation_post_invariant_heading": invariant.heading' in telemetry_block
     assert '"geometry_foundation_invariant_reason": invariant.reason' in telemetry_block
+    assert '"geometry_foundation_selected_boost_requested": selected_boost_requested' in telemetry_block
+    assert '"geometry_foundation_selected_boost_allowed": selected_boost_allowed' in telemetry_block
+    assert '"geometry_foundation_final_boost": bool(invariant.boost)' in telemetry_block
 
 
 def _perception_state(*, obstacles=None, snakes=None, my_scale=None):
@@ -116,6 +120,42 @@ def _candidate_geometry(
         current_boundary_clearance=boundary,
         current_total_clearance=total,
         current_clearance_included=True,
+    )
+
+
+def _trajectory_candidate(*, boost=False, heading=0.0):
+    return TrajectoryCandidate(
+        heading=heading,
+        boost=boost,
+        samples=(),
+        min_body_clearance=None,
+        min_head_clearance=None,
+        min_boundary_clearance=1000.0,
+        min_total_clearance=1000.0,
+        clearance_trend=None,
+        collision_imminent=False,
+        survival_score=100.0,
+        intent_score=0.0,
+        turn_cost_score=0.0,
+        diagnostic_score=0.0,
+        total_score=100.0,
+        rejection_reason=None,
+    )
+
+
+def _geometry_decision(candidate):
+    return GeometryDecision(
+        heading=candidate.heading,
+        boost=candidate.boost,
+        reason="test",
+        selected_candidate=candidate,
+        top_candidates=(candidate,),
+        rejected_candidates=(),
+        intent_context=IntentContext(kind="survive"),
+        survival_score=candidate.survival_score,
+        intent_score=candidate.intent_score,
+        turn_cost_score=candidate.turn_cost_score,
+        total_score=candidate.total_score,
     )
 
 
@@ -528,38 +568,70 @@ def test_boost_remains_conservative_when_boost_safety_denies():
     snake = Snake(1, 0, 0, 0)
     snake.mass = Config.BOOST_MIN_MASS
     perception = BotController(snake).perception.build(snake, [snake], [])
-    candidate = TrajectoryCandidate(
-        heading=0.0,
-        boost=True,
-        samples=(),
-        min_body_clearance=None,
-        min_head_clearance=None,
-        min_boundary_clearance=1000.0,
-        min_total_clearance=1000.0,
-        clearance_trend=None,
-        collision_imminent=False,
-        survival_score=100.0,
-        intent_score=0.0,
-        turn_cost_score=0.0,
-        diagnostic_score=0.0,
-        total_score=100.0,
-        rejection_reason=None,
-    )
-    decision = GeometryDecision(
-        heading=0.0,
-        boost=True,
-        reason="test",
-        selected_candidate=candidate,
-        top_candidates=(candidate,),
-        rejected_candidates=(),
-        intent_context=IntentContext(kind="survive"),
-        survival_score=100.0,
-        intent_score=0.0,
-        turn_cost_score=0.0,
-        total_score=100.0,
-    )
+    candidate = _trajectory_candidate(boost=True)
+    decision = _geometry_decision(candidate)
 
     invariant = GeometryFoundationController().final_safety_invariant_check(perception, decision)
 
     assert invariant.boost is False
     assert invariant.boost_safety.allowed is False
+
+
+def test_boost_telemetry_reports_not_requested_candidate():
+    snake = Snake(1, 0, 0, 0)
+    perception = BotController(snake).perception.build(snake, [snake], [])
+    controller = GeometryFoundationController()
+    candidate = _trajectory_candidate(boost=False)
+    decision = _geometry_decision(candidate)
+    invariant = controller.final_safety_invariant_check(perception, decision)
+
+    telemetry = controller.telemetry(decision, invariant)
+
+    assert telemetry["geometry_foundation_selected_boost_requested"] is False
+    assert telemetry["geometry_foundation_selected_boost_allowed"] is False
+    assert telemetry["geometry_foundation_boost_safety_reason"] is None
+    assert telemetry["geometry_foundation_final_boost"] is False
+    assert telemetry["geometry_foundation_boost_denied"] is False
+    assert telemetry["geometry_foundation_boost_denial_reason"] is None
+
+
+def test_boost_telemetry_reports_requested_boost_denied_by_safety():
+    snake = Snake(1, 0, 0, 0)
+    snake.mass = Config.BOOST_MIN_MASS
+    perception = BotController(snake).perception.build(snake, [snake], [])
+    controller = GeometryFoundationController()
+    candidate = _trajectory_candidate(boost=True)
+    decision = _geometry_decision(candidate)
+    invariant = controller.final_safety_invariant_check(perception, decision)
+
+    telemetry = controller.telemetry(decision, invariant)
+
+    assert telemetry["geometry_foundation_selected_boost_requested"] is True
+    assert telemetry["geometry_foundation_selected_boost_allowed"] is False
+    assert telemetry["geometry_foundation_boost_safety_reason"] == "boost_mass_reserve"
+    assert telemetry["geometry_foundation_final_boost"] is False
+    assert telemetry["geometry_foundation_boost_denied"] is True
+    assert telemetry["geometry_foundation_boost_denial_reason"] == "boost_safety_rejected"
+
+
+def test_boost_telemetry_reports_requested_boost_allowed(monkeypatch):
+    snake = Snake(1, 0, 0, 0)
+    perception = BotController(snake).perception.build(snake, [snake], [])
+    controller = GeometryFoundationController()
+    monkeypatch.setattr(
+        controller,
+        "_boost_safety",
+        lambda perception_state, heading: BoostSafetyResult(True, "none"),
+    )
+    candidate = _trajectory_candidate(boost=True)
+    decision = _geometry_decision(candidate)
+    invariant = controller.final_safety_invariant_check(perception, decision)
+
+    telemetry = controller.telemetry(decision, invariant)
+
+    assert telemetry["geometry_foundation_selected_boost_requested"] is True
+    assert telemetry["geometry_foundation_selected_boost_allowed"] is True
+    assert telemetry["geometry_foundation_boost_safety_reason"] is None
+    assert telemetry["geometry_foundation_final_boost"] is True
+    assert telemetry["geometry_foundation_boost_denied"] is False
+    assert telemetry["geometry_foundation_boost_denial_reason"] is None

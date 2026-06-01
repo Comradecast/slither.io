@@ -286,6 +286,12 @@ geometry_foundation_post_invariant_heading
 geometry_foundation_invariant_overridden
 geometry_foundation_invariant_reason
 geometry_foundation_fallback_materially_safer
+geometry_foundation_selected_boost_requested
+geometry_foundation_selected_boost_allowed
+geometry_foundation_boost_safety_reason
+geometry_foundation_final_boost
+geometry_foundation_boost_denied
+geometry_foundation_boost_denial_reason
 legacy_controller_enabled_for_telemetry
 legacy_strategy_mode
 legacy_requested_heading
@@ -294,6 +300,11 @@ legacy_safety_gate_reason
 geometry_vs_legacy_heading_delta
 geometry_vs_legacy_score_delta
 ```
+
+The geometry foundation boost fields are scalar recording diagnostics. They
+show selected candidate boost intent, boost-safety allowance/reason, final
+Action boost, and denial reason without changing boost policy or heading
+authority.
 
 Compact `geometry_foundation_top_candidates` records are capped and include:
 

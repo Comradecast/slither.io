@@ -238,6 +238,12 @@ geometry_foundation_post_invariant_heading
 geometry_foundation_invariant_overridden
 geometry_foundation_invariant_reason
 geometry_foundation_fallback_materially_safer
+geometry_foundation_selected_boost_requested
+geometry_foundation_selected_boost_allowed
+geometry_foundation_boost_safety_reason
+geometry_foundation_final_boost
+geometry_foundation_boost_denied
+geometry_foundation_boost_denial_reason
 legacy_controller_enabled_for_telemetry
 legacy_strategy_mode
 legacy_requested_heading
@@ -252,3 +258,10 @@ Clearance pressure is classified as `safe`, `caution`, `danger`, or
 units. `BotController` now computes observed movement heading when it has a
 previous frame position. The first frame, or a frame with no movement, records
 the movement-heading fields as `None`.
+
+Boost telemetry is diagnostic only. It records whether the selected geometry
+candidate requested boost, whether the existing invariant boost-safety check
+allowed that selected request, the boost-safety reason when present, the final
+Action boost, and whether the request was denied by boost safety or invariant
+fallback. It does not change boost policy, thresholds, scoring, or heading
+selection.

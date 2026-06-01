@@ -377,6 +377,29 @@ class GeometryFoundationController:
             if isinstance(legacy_score, (int, float))
             else None
         )
+        selected_boost_requested = bool(selected.boost)
+        selected_survived_invariant = invariant.selected_candidate is selected
+        boost_safety_reason = None
+        if (
+            selected_boost_requested
+            and selected_survived_invariant
+            and invariant.boost_safety.reason != "none"
+        ):
+            boost_safety_reason = invariant.boost_safety.reason
+        selected_boost_allowed = bool(
+            selected_boost_requested
+            and selected_survived_invariant
+            and invariant.boost_safety.allowed
+        )
+        boost_denied = selected_boost_requested and not invariant.boost
+        boost_denial_reason = None
+        if boost_denied:
+            if not selected_survived_invariant:
+                boost_denial_reason = "invariant_override"
+            elif not invariant.boost_safety.allowed:
+                boost_denial_reason = "boost_safety_rejected"
+            else:
+                boost_denial_reason = "no_boost_requested"
         return {
             "controller_architecture": "geometry_foundation",
             "geometry_foundation_enabled": True,
@@ -444,6 +467,12 @@ class GeometryFoundationController:
             "geometry_foundation_invariant_overridden": invariant.overridden,
             "geometry_foundation_invariant_reason": invariant.reason,
             "geometry_foundation_fallback_materially_safer": invariant.fallback_materially_safer,
+            "geometry_foundation_selected_boost_requested": selected_boost_requested,
+            "geometry_foundation_selected_boost_allowed": selected_boost_allowed,
+            "geometry_foundation_boost_safety_reason": boost_safety_reason,
+            "geometry_foundation_final_boost": bool(invariant.boost),
+            "geometry_foundation_boost_denied": boost_denied,
+            "geometry_foundation_boost_denial_reason": boost_denial_reason,
             "geometry_foundation_intent_kind": decision.intent_context.kind,
             "geometry_foundation_intent_reason": decision.intent_context.reason,
             "legacy_controller_enabled_for_telemetry": bool(legacy_telemetry),
