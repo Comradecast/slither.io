@@ -115,6 +115,22 @@ def test_repeated_recording_false_packets_do_not_finalize_repeatedly(tmp_path):
     assert state["recording_session"] is None
 
 
+def test_manual_recording_stop_closes_open_session_even_if_flag_is_false(tmp_path):
+    state = _runtime_state(tmp_path)
+
+    set_recording_enabled(state, True, source="bot_control")
+    session = state["recording_session"]
+    assert isinstance(session, dict)
+    state["recording_enabled"] = False
+
+    result = set_recording_enabled(state, False, source="bot_control")
+
+    assert result is not None
+    assert result["path"] == str(session["path"])
+    assert result["reason"] == "manual_stop"
+    assert state["recording_session"] is None
+
+
 def test_death_event_finalization_is_idempotent(tmp_path):
     state = _runtime_state(tmp_path)
 
@@ -191,6 +207,13 @@ def test_bridge_echoes_control_event_id_for_manual_recording_ack():
     source = _source()
 
     assert 'response["control_event_id"] = data.get("control_event_id")' in source
+
+
+def test_bridge_logs_manual_recording_toggle_receipts():
+    source = _source()
+
+    assert "Manual recording toggle received:" in source
+    assert "Manual recording stop requested, but no active session was open." in source
 
 
 def test_recording_session_creates_empty_file_on_start(tmp_path):

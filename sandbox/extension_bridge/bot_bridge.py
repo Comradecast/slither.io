@@ -115,12 +115,16 @@ def set_recording_enabled(
     source: str,
     stop_reason: str = "manual_stop",
 ) -> dict[str, object] | None:
-    if runtime_state.get("recording_enabled") is enabled:
+    active_session = runtime_state.get("recording_session")
+    if enabled and runtime_state.get("recording_enabled") is True:
         return None
-    runtime_state["recording_enabled"] = enabled
     if enabled:
+        runtime_state["recording_enabled"] = True
         start_recording_session(runtime_state, source=source)
         return None
+    if runtime_state.get("recording_enabled") is False and not isinstance(active_session, dict):
+        return None
+    runtime_state["recording_enabled"] = False
     return finalize_recording_session(runtime_state, reason=stop_reason)
 
 
@@ -869,11 +873,21 @@ async def bot_handler(websocket, runtime_state: dict[str, object]):
             recording_result = None
             if is_explicit_recording_control(data):
                 requested_recording_enabled = control.get("recording_enabled") is True
+                print(
+                    "Manual recording toggle received: "
+                    f"requested={'ON' if requested_recording_enabled else 'OFF'}, "
+                    f"event_id={data.get('control_event_id')}, "
+                    f"source={'bot_control' if bot_enabled else 'manual_control'}"
+                )
                 if requested_recording_enabled:
                     set_recording_enabled(
                         runtime_state,
                         True,
                         source="bot_control" if bot_enabled else "manual_control",
+                    )
+                    print(
+                        "Manual recording state: "
+                        f"{'ON' if runtime_state.get('recording_enabled') is True else 'OFF'}"
                     )
                 else:
                     recording_result = set_recording_enabled(
@@ -885,6 +899,8 @@ async def bot_handler(websocket, runtime_state: dict[str, object]):
                     if recording_result is not None:
                         response["recording_stopped"] = True
                         response["recording_path"] = recording_result["path"]
+                    else:
+                        print("Manual recording stop requested, but no active session was open.")
                 response["recording_enabled"] = runtime_state.get("recording_enabled") is True
 
             if session_event is not None:
