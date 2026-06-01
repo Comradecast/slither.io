@@ -1,5 +1,6 @@
 import math
 from contextlib import contextmanager
+from pathlib import Path
 import pytest
 from sandbox.vector import Vector2
 from sandbox.snake import Snake
@@ -33,6 +34,54 @@ def restore_controller_flags():
     yield
     Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = old_geometry
     Config.LEGACY_CONTROLLER_TELEMETRY_ENABLED = old_legacy
+
+
+def _controller_source() -> str:
+    return Path("sandbox/bot/controller.py").read_text(encoding="utf-8")
+
+
+def test_geometry_foundation_path_owns_heading_authority_source():
+    source = _controller_source()
+    update_block = source[source.index("    def update("):source.index("    def _update_geometry_foundation")]
+    geometry_block = source[
+        source.index("    def _update_geometry_foundation"):
+        source.index("    def _observed_movement_heading")
+    ]
+
+    assert "if Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED:" in update_block
+    assert update_block.index("return self._update_geometry_foundation") < update_block.index(
+        "strategy_result = self.strategy.decide"
+    )
+    assert "BotAction(target_angle=invariant.heading, boost=invariant.boost)" in geometry_block
+    assert "self.safety_gate.filter_action" not in geometry_block
+    assert "_unified_scorer_telemetry" not in geometry_block
+
+
+def test_geometry_foundation_legacy_controller_is_telemetry_only_source():
+    source = _controller_source()
+    geometry_block = source[
+        source.index("    def _update_geometry_foundation"):
+        source.index("    def _observed_movement_heading")
+    ]
+
+    assert "legacy_telemetry = (" in geometry_block
+    assert "self._legacy_controller_comparison(perception_state)" in geometry_block
+    assert "action = BotAction(target_angle=invariant.heading, boost=invariant.boost)" in geometry_block
+    assert '"legacy_final_heading": safe_heading' in source
+    assert '"final_heading": action.target_angle' in geometry_block
+
+
+def test_geometry_foundation_boost_authority_is_explicit_source():
+    source = _controller_source()
+    geometry_block = source[
+        source.index("    def _update_geometry_foundation"):
+        source.index("    def _observed_movement_heading")
+    ]
+
+    assert '"requested_boost": geometry_decision.boost' in geometry_block
+    assert '"final_boost": action.boost' in geometry_block
+    assert "self._update_escape_boost_state(action.boost, geometry_decision.boost)" in geometry_block
+
 
 def test_perception_includes_snake_state():
     s = Snake(1, 100, 200, 1.5)

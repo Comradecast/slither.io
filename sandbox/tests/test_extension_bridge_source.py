@@ -90,6 +90,53 @@ def test_bridge_uses_live_run_manifest_helpers():
     assert "utc_timestamp_slug" in source
 
 
+def test_bridge_serializes_final_action_without_reselecting_heading_or_boost():
+    source = _source()
+
+    assert 'target_x = my_snake_data["x"] + math.cos(action.target_angle) * 1000' in source
+    assert 'target_y = my_snake_data["y"] + math.sin(action.target_angle) * 1000' in source
+    assert 'response["boost"] = action.boost' in source
+    assert 'response["decision"] = runtime_decision_metadata(decision)' in source
+
+    serialization_block = source[
+        source.index('target_x = my_snake_data["x"] + math.cos(action.target_angle) * 1000'):
+        source.index("response.update(recording_response_fields(runtime_state))")
+    ]
+    assert "safety_gate" not in serialization_block
+    assert "unified_heading" not in serialization_block
+    assert "strategy" not in serialization_block
+
+
+def test_runtime_applies_bridge_target_vector_and_boost_without_reselecting():
+    source = _inject_source()
+
+    assert "window.xm = data.target_x - window.slither.xx;" in source
+    assert "window.ym = data.target_y - window.slither.yy;" in source
+    assert "window.setAcceleration(1);" in source
+    assert "window.setAcceleration(0);" in source
+
+    apply_block = source[
+        source.index("if (data.target_x !== undefined && data.target_y !== undefined"):
+        source.index("updateControlStatus();")
+    ]
+    assert "latestBotDecision" not in apply_block
+    assert "safety" not in apply_block.lower()
+    assert "strategy" not in apply_block.lower()
+
+
+def test_recording_lifecycle_does_not_wrap_action_serialization_source():
+    source = _source()
+    handler_body = source[source.index("async def bot_handler"):source.index("async def main")]
+    update_index = handler_body.index("action = bot_controller.update(enemy_snakes, foods)")
+    append_index = handler_body.index("append_recording_record(")
+    serialize_index = handler_body.index('target_x = my_snake_data["x"] + math.cos(action.target_angle) * 1000')
+    serialize_end = handler_body.index("response.update(recording_response_fields(runtime_state))")
+
+    assert update_index < serialize_index
+    assert append_index < serialize_index
+    assert "recording" not in handler_body[serialize_index:serialize_end]
+
+
 def test_active_client_guard_ignores_stale_clients(tmp_path):
     state = _runtime_state(tmp_path)
     first = activate_runtime_client(state)

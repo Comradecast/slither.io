@@ -1,4 +1,5 @@
 import math
+from pathlib import Path
 
 import pytest
 
@@ -18,6 +19,10 @@ from sandbox.snake import Snake
 from sandbox.vector import Vector2
 
 
+def _geometry_foundation_source() -> str:
+    return Path("sandbox/bot/geometry_foundation_controller.py").read_text(encoding="utf-8")
+
+
 @pytest.fixture(autouse=True)
 def restore_controller_flags():
     old_geometry = Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED
@@ -33,6 +38,24 @@ def _enemy_body(x, y):
     enemy = Snake(2, x, y, 0)
     enemy.segments = [Vector2(x, y), Vector2(x + 20, y), Vector2(x + 40, y)]
     return enemy
+
+
+def test_final_invariant_owns_geometry_boost_authority_source():
+    source = _geometry_foundation_source()
+    invariant_block = source[
+        source.index("    def final_safety_invariant_check"):
+        source.index("    def candidate_headings")
+    ]
+    telemetry_block = source[
+        source.index("    def telemetry("):
+        source.index("    @staticmethod")
+    ]
+
+    assert "boost_safety = self._boost_safety(perception_state, final_candidate.heading)" in invariant_block
+    assert "final_boost = final_candidate.boost and boost_safety.allowed" in invariant_block
+    assert "reason = boost_safety.reason" in invariant_block
+    assert '"geometry_foundation_post_invariant_heading": invariant.heading' in telemetry_block
+    assert '"geometry_foundation_invariant_reason": invariant.reason' in telemetry_block
 
 
 def _perception_state(*, obstacles=None, snakes=None, my_scale=None):
