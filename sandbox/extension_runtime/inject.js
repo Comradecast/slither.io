@@ -2,6 +2,8 @@
     console.log("Injecting Zeus Awareness HUD...");
     const ZEUS_RUNTIME_KEY = '__ZEUS_SLITHER_RUNTIME__';
     const BEHAVIOR_MODE_STORAGE_KEY = 'zeus_behavior_mode';
+    const ZEUS_RUNTIME_VERSION = '2026-06-01-recording-v2';
+    const ZEUS_RECORDING_PROTOCOL_VERSION = 2;
 
     if (window[ZEUS_RUNTIME_KEY] && typeof window[ZEUS_RUNTIME_KEY].dispose === 'function') {
         window[ZEUS_RUNTIME_KEY].dispose();
@@ -261,15 +263,36 @@
         updateControlStatus();
     }
 
-    function sendControlState() {
+    let controlEventSequence = 0;
+
+    function clientRuntimeMetadata() {
+        return {
+            name: 'zeus_slither_runtime',
+            runtime_version: ZEUS_RUNTIME_VERSION,
+            recording_protocol_version: ZEUS_RECORDING_PROTOCOL_VERSION,
+        };
+    }
+
+    function controlPayload() {
+        return {
+            bot_enabled: isBotEnabled,
+            recording_enabled: isRecordingEnabled,
+            behavior_mode: currentBehaviorMode,
+        };
+    }
+
+    function sendControlState(controlEvent) {
         if (botConnected && botWs && botWs.readyState === WebSocket.OPEN) {
-            botWs.send(JSON.stringify({
-                control: {
-                    bot_enabled: isBotEnabled,
-                    recording_enabled: isRecordingEnabled,
-                    behavior_mode: currentBehaviorMode,
-                },
-            }));
+            const message = {
+                client_runtime: clientRuntimeMetadata(),
+                control: controlPayload(),
+            };
+            if (controlEvent) {
+                message.control_event = controlEvent;
+                message.control_event_id = ++controlEventSequence;
+                message.control_event_timestamp_ms = Date.now();
+            }
+            botWs.send(JSON.stringify(message));
         }
     }
 
@@ -279,7 +302,17 @@
             lastRecordingPath = null;
         }
         updateControlStatus();
-        sendControlState();
+        sendControlState('manual_recording_toggle');
+    }
+
+    function isPlayerAlive() {
+        return !!(
+            window.slither &&
+            window.slither.dead !== true &&
+            window.slither.alive !== false &&
+            window.slither.playing !== false &&
+            window.playing !== false
+        );
     }
 
     function toggleBehaviorMode() {
@@ -290,24 +323,30 @@
             // Ignore storage failures in private or restricted browser contexts.
         }
         updateControlStatus();
-        sendControlState();
+        sendControlState('behavior_mode_toggle');
     }
 
     function onKeyDown(e) {
+        if (e.__zeusRuntimeHandled) return;
         if (e.key === 'F2') {
             if (e.repeat) return;
+            e.__zeusRuntimeHandled = true;
             toggleBehaviorMode();
             e.preventDefault();
             e.stopPropagation();
+            if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
         }
         if (e.key === 'F3') {
             if (e.repeat) return;
+            e.__zeusRuntimeHandled = true;
             toggleRecording();
             e.preventDefault();
             e.stopPropagation();
+            if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
         }
     }
     addRuntimeListener(window, 'keydown', onKeyDown, true);
+    addRuntimeListener(document, 'keydown', onKeyDown, true);
 
     function createDecisionHud() {
         decisionHud = document.createElement('div');
@@ -674,6 +713,7 @@
             let ipElement = document.getElementById('zeus-server-ip');
             if (ipElement) ipElement.innerText += " [BOT ACTIVE]";
             updateControlStatus();
+            sendControlState('connect');
         };
         botWs.onclose = () => {
             if (runtime.disposed || runtime.botWs !== botWs) return;
@@ -694,6 +734,9 @@
             }
             if (data.behavior_mode === 'shadow' || data.behavior_mode === 'normal') {
                 currentBehaviorMode = data.behavior_mode;
+            }
+            if (typeof data.recording_error === 'string') {
+                lastRecordingPath = data.recording_error;
             }
             if (data.target_x !== undefined && data.target_y !== undefined && window.slither && isBotEnabled) {
                 // Override mouse controls for the engine
@@ -716,25 +759,26 @@
         if (runtime.disposed || !botConnected || !botWs || botWs.readyState !== WebSocket.OPEN) return;
 
         const shouldStreamState = isBotEnabled || isRecordingEnabled;
-        if (!window.slither) {
+        if (!isPlayerAlive()) {
             if (shouldStreamState && isRecordingEnabled && lastKnownSnake) {
                 botWs.send(JSON.stringify({
+                    client_runtime: clientRuntimeMetadata(),
                     my_snake: null,
                     snakes: [],
                     foods: [],
                     map_radius: window.grd || 40000,
-                    control: {
-                        bot_enabled: isBotEnabled,
-                        recording_enabled: isRecordingEnabled,
-                        behavior_mode: currentBehaviorMode,
-                    },
+                    control: controlPayload(),
                     session_event: {
                         type: 'death',
                         snake_id: lastKnownSnake.id,
                         mass: lastKnownSnake.mass,
+                        runtime_version: ZEUS_RUNTIME_VERSION,
+                        recording_protocol_version: ZEUS_RECORDING_PROTOCOL_VERSION,
                     },
                 }));
+                isRecordingEnabled = false;
                 lastKnownSnake = null;
+                updateControlStatus();
             }
             return;
         }
@@ -746,6 +790,7 @@
         if (!shouldStreamState) return;
 
         let state = {
+            client_runtime: clientRuntimeMetadata(),
             my_snake: {
                 id: window.slither.id,
                 x: window.slither.xx,
@@ -767,11 +812,7 @@
             snakes: [],
             foods: [],
             map_radius: window.grd || 40000,
-            control: {
-                bot_enabled: isBotEnabled,
-                recording_enabled: isRecordingEnabled,
-                behavior_mode: currentBehaviorMode,
-            }
+            control: controlPayload()
         };
 
         if (window.slithers) {

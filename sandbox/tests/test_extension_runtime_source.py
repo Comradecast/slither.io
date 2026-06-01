@@ -45,7 +45,21 @@ def test_recording_hotkey_ignores_repeat_and_stops_event():
     assert "if (e.repeat)" in recording_block
     assert "e.preventDefault();" in recording_block
     assert "e.stopPropagation();" in recording_block
+    assert "stopImmediatePropagation" in recording_block
     assert "toggleRecording" in recording_block
+    assert "sendControlState('manual_recording_toggle')" in source
+    assert "manual_recording_toggle" in source
+    assert "addRuntimeListener(document, 'keydown', onKeyDown, true)" in source
+
+
+def test_runtime_messages_include_recording_protocol_version():
+    source = _source()
+
+    assert "ZEUS_RUNTIME_VERSION" in source
+    assert "ZEUS_RECORDING_PROTOCOL_VERSION = 2" in source
+    assert "client_runtime: clientRuntimeMetadata()" in source
+    assert "control_event_id" in source
+    assert "control_event_timestamp_ms" in source
 
 
 def test_behavior_mode_persists_across_reconnect_source():
@@ -54,3 +68,24 @@ def test_behavior_mode_persists_across_reconnect_source():
     assert "localStorage.getItem(BEHAVIOR_MODE_STORAGE_KEY)" in source
     assert "localStorage.setItem(BEHAVIOR_MODE_STORAGE_KEY, currentBehaviorMode)" in source
     assert "behavior_mode: currentBehaviorMode" in source
+
+
+def test_recording_death_detection_handles_dead_or_not_playing_player():
+    source = _source()
+
+    assert "function isPlayerAlive()" in source
+    assert "window.slither.dead !== true" in source
+    assert "window.slither.alive !== false" in source
+    assert "window.slither.playing !== false" in source
+    assert "window.playing !== false" in source
+    assert "if (!isPlayerAlive())" in source
+
+
+def test_recording_death_event_stops_local_recording_immediately():
+    source = _source()
+    death_block = source[source.index("session_event:"):]
+
+    assert "type: 'death'" in death_block
+    assert "isRecordingEnabled = false;" in death_block
+    assert "lastKnownSnake = null;" in death_block
+    assert "updateControlStatus();" in death_block
