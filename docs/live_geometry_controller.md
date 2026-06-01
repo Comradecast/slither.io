@@ -92,7 +92,7 @@ The current telemetry slice computes:
 - body capsules between sampled body points, with point-capsule fallback for
   each sampled point
 - projected enemy head disks using captured velocity when available
-- turn-limited swept candidate trajectory samples at t+1, t+3, t+6, and t+10
+- turn-limited swept candidate trajectory samples at t0, t+1, t+3, t+6, and t+10
 - candidate-specific swept body/head/boundary/min clearance
 - radar/open-arc values as secondary diagnostics and low-weight score inputs
 - boundary forward distance
@@ -102,6 +102,18 @@ Ray/radar logic is no longer treated as the primary truth source for the
 geometry comparison score. A candidate with an apparently open radar ray can
 still be marked blocked when the short-horizon swept path intersects inflated
 body/head geometry.
+
+`v0.33.0` includes current t0 clearance in swept trajectory clearance. This
+means the current head position is evaluated before future projection. A
+negative current body/head clearance marks the candidate collision-imminent even
+when later samples move out of the overlap. Soft danger buffers also penalize
+near-zero positive clearance before it becomes negative:
+
+```text
+BODY_DANGER_CLEARANCE = 30.0
+HEAD_DANGER_CLEARANCE = 50.0
+TOTAL_DANGER_CLEARANCE = 30.0
+```
 
 ## Telemetry Fields
 
@@ -194,6 +206,15 @@ geometry_foundation_min_boundary_clearance
 geometry_foundation_min_total_clearance
 geometry_foundation_clearance_trend
 geometry_foundation_collision_imminent
+geometry_foundation_current_body_clearance
+geometry_foundation_current_head_clearance
+geometry_foundation_current_boundary_clearance
+geometry_foundation_current_total_clearance
+geometry_foundation_current_clearance_included
+geometry_foundation_no_safe_candidate
+geometry_foundation_emergency_selection_reason
+geometry_foundation_selected_vs_observed_heading_error
+geometry_foundation_selected_heading_reachable
 geometry_foundation_top_candidates
 geometry_foundation_rejected_count
 geometry_foundation_post_invariant_heading
@@ -236,6 +257,13 @@ GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = true
 
 When enabled, StrategyMode, shadow_target, recover_after_pressure, and the
 legacy SafetyGate fallback no longer own the live heading decision.
+
+If every geometry foundation candidate is collision-imminent or rejected, the
+controller does not fall back to legacy authority. It marks
+`geometry_foundation_no_safe_candidate = true` and selects the least-bad
+candidate by highest total clearance, best clearance trend, highest body
+clearance, highest head clearance, then lowest turn cost. Boost policy is still
+unchanged and remains governed by the existing boost-safety check.
 
 ## Non-Goals
 

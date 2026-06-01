@@ -46,19 +46,31 @@ from `GeometryDecision` after the final invariant check.
 Candidate scoring is survival-first:
 
 ```text
-1. reject collision-imminent or boundary-suicide candidates
-2. min swept total clearance
-3. min swept body clearance
-4. min swept head clearance
-5. swept boundary clearance
-6. clearance trend
-7. intent bias
-8. turn cost
-9. radar/open-arc diagnostic bias
+1. include current t0 clearance before future swept samples
+2. reject collision-imminent or boundary-suicide candidates
+3. min swept total clearance
+4. min swept body clearance
+5. min swept head clearance
+6. swept boundary clearance
+7. clearance trend
+8. intent bias
+9. turn cost
+10. radar/open-arc diagnostic bias
 ```
 
 Food and turn cost cannot outrank survival. Radar/open-arc values remain useful
 diagnostics, but they are low-weight context rather than primary truth.
+Current negative body or head clearance is treated as immediate collision
+pressure even if later projected samples recover.
+
+Soft danger buffers heavily penalize candidates before they go technically
+negative:
+
+```text
+BODY_DANGER_CLEARANCE = 30.0
+HEAD_DANGER_CLEARANCE = 50.0
+TOTAL_DANGER_CLEARANCE = 30.0
+```
 
 ## Intent Bias
 
@@ -102,11 +114,27 @@ After geometry selection, the invariant check:
 denies unsafe boost
 rejects collision-imminent selected candidates when a materially safer swept
 fallback exists
+records all-candidates-imminent emergency selection when no safe candidate exists
 records whether it changed the heading
 ```
 
 Boost remains conservative and uses existing boost-safety logic. This milestone
 does not broaden boost aggression.
+
+When every candidate is collision-imminent or rejected, the controller keeps
+geometry authority and selects the least-bad candidate by explicit emergency
+ordering:
+
+```text
+1. highest min_total_clearance
+2. best clearance_trend
+3. highest min_body_clearance
+4. highest min_head_clearance
+5. lowest turn cost
+```
+
+Telemetry marks this with `geometry_foundation_no_safe_candidate = true` and
+`geometry_foundation_invariant_reason = "all_candidates_collision_imminent"`.
 
 ## Telemetry
 
@@ -127,6 +155,15 @@ geometry_foundation_min_boundary_clearance
 geometry_foundation_min_total_clearance
 geometry_foundation_clearance_trend
 geometry_foundation_collision_imminent
+geometry_foundation_current_body_clearance
+geometry_foundation_current_head_clearance
+geometry_foundation_current_boundary_clearance
+geometry_foundation_current_total_clearance
+geometry_foundation_current_clearance_included
+geometry_foundation_no_safe_candidate
+geometry_foundation_emergency_selection_reason
+geometry_foundation_selected_vs_observed_heading_error
+geometry_foundation_selected_heading_reachable
 geometry_foundation_top_candidates
 geometry_foundation_rejected_count
 geometry_foundation_post_invariant_heading

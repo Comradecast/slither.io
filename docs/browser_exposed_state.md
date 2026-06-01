@@ -228,6 +228,15 @@ geometry_foundation_min_boundary_clearance
 geometry_foundation_min_total_clearance
 geometry_foundation_clearance_trend
 geometry_foundation_collision_imminent
+geometry_foundation_current_body_clearance
+geometry_foundation_current_head_clearance
+geometry_foundation_current_boundary_clearance
+geometry_foundation_current_total_clearance
+geometry_foundation_current_clearance_included
+geometry_foundation_no_safe_candidate
+geometry_foundation_emergency_selection_reason
+geometry_foundation_selected_vs_observed_heading_error
+geometry_foundation_selected_heading_reachable
 geometry_foundation_top_candidates
 geometry_foundation_rejected_count
 geometry_foundation_post_invariant_heading
@@ -254,12 +263,29 @@ min_boundary_clearance
 min_total_clearance
 clearance_trend
 collision_imminent
+current_body_clearance
+current_head_clearance
+current_boundary_clearance
+current_total_clearance
+current_clearance_included
 survival_score
 intent_score
 turn_cost_score
 total_score
 rejection_reason
 ```
+
+`v0.33.0-geometry-foundation-t0-clearance` includes the current head position
+as t0 in swept trajectory clearance. Current negative body/head clearance is an
+immediate collision-imminent condition even if future samples recover. The
+geometry foundation controller also records no-safe-candidate emergencies when
+all candidates are collision-imminent or rejected, and chooses the least-bad
+candidate by total clearance, clearance trend, body clearance, head clearance,
+then turn cost. `geometry_foundation_selected_vs_observed_heading_error` and
+`geometry_foundation_selected_heading_reachable` are reserved for later analysis
+tooling because observed movement heading is not computed inside the active
+controller. Geometry foundation remains active default and boost policy is
+unchanged.
 
 `v0.32.0-live-geometry-controller` also adds telemetry-only geometry comparison
 fields. These do not change heading or boost authority:

@@ -38,6 +38,11 @@ class TrajectoryCandidate:
     diagnostic_score: float
     total_score: float
     rejection_reason: str | None
+    current_body_clearance: float | None = None
+    current_head_clearance: float | None = None
+    current_boundary_clearance: float | None = None
+    current_total_clearance: float | None = None
+    current_clearance_included: bool = False
 
 
 @dataclass(frozen=True)
@@ -53,6 +58,8 @@ class GeometryDecision:
     intent_score: float
     turn_cost_score: float
     total_score: float
+    no_safe_candidate: bool = False
+    emergency_selection_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -79,6 +86,9 @@ class GeometryFoundationController:
     SAFE_CLEARANCE = 140.0
     BOUNDARY_LOW_CLEARANCE = 220.0
     MATERIAL_CLEARANCE_DELTA = 5.0
+    BODY_DANGER_CLEARANCE = 30.0
+    HEAD_DANGER_CLEARANCE = 50.0
+    TOTAL_DANGER_CLEARANCE = 30.0
 
     W_TOTAL_CLEARANCE = 1200.0
     W_BODY_CLEARANCE = 800.0
@@ -90,6 +100,7 @@ class GeometryFoundationController:
     W_DIAGNOSTIC = 20.0
     COLLISION_PENALTY = 8000.0
     DEEP_NEGATIVE_PENALTY = 4000.0
+    DANGER_BUFFER_PENALTY_PER_UNIT = 90.0
 
     def __init__(
         self,
@@ -150,15 +161,21 @@ class GeometryFoundationController:
             fallback = self._empty_candidate(perception_state)
             candidates = (fallback,)
 
-        ranked = sorted(
-            candidates,
-            key=lambda item: (
-                item.rejection_reason is not None,
-                -item.total_score,
-                -self._finite_or_default(item.min_total_clearance, -9999.0),
-                abs(LiveGeometryAnalyzer.normalize_angle(item.heading - perception_state.my_angle)),
-            ),
-        )
+        no_safe_candidate = all(candidate.rejection_reason is not None for candidate in candidates)
+        if no_safe_candidate:
+            ranked = sorted(candidates, key=self._least_bad_sort_key)
+            emergency_selection_reason = "all_candidates_collision_imminent"
+        else:
+            ranked = sorted(
+                candidates,
+                key=lambda item: (
+                    item.rejection_reason is not None,
+                    -item.total_score,
+                    -self._finite_or_default(item.min_total_clearance, -9999.0),
+                    abs(LiveGeometryAnalyzer.normalize_angle(item.heading - perception_state.my_angle)),
+                ),
+            )
+            emergency_selection_reason = None
         selected = ranked[0]
         rejected = tuple(candidate for candidate in candidates if candidate.rejection_reason)
         return GeometryDecision(
@@ -173,6 +190,8 @@ class GeometryFoundationController:
             intent_score=selected.intent_score,
             turn_cost_score=selected.turn_cost_score,
             total_score=selected.total_score,
+            no_safe_candidate=no_safe_candidate,
+            emergency_selection_reason=emergency_selection_reason,
         )
 
     def final_safety_invariant_check(
@@ -190,6 +209,8 @@ class GeometryFoundationController:
             final_candidate = fallback
             materially_safer = True
             reason = selected.rejection_reason or "swept_fallback_materially_safer"
+        elif decision.no_safe_candidate:
+            reason = decision.emergency_selection_reason or "all_candidates_collision_imminent"
 
         boost_safety = self._boost_safety(perception_state, final_candidate.heading)
         final_boost = final_candidate.boost and boost_safety.allowed
@@ -267,6 +288,15 @@ class GeometryFoundationController:
             "geometry_foundation_min_total_clearance": selected.min_total_clearance,
             "geometry_foundation_clearance_trend": selected.clearance_trend,
             "geometry_foundation_collision_imminent": selected.collision_imminent,
+            "geometry_foundation_current_body_clearance": selected.current_body_clearance,
+            "geometry_foundation_current_head_clearance": selected.current_head_clearance,
+            "geometry_foundation_current_boundary_clearance": selected.current_boundary_clearance,
+            "geometry_foundation_current_total_clearance": selected.current_total_clearance,
+            "geometry_foundation_current_clearance_included": selected.current_clearance_included,
+            "geometry_foundation_no_safe_candidate": decision.no_safe_candidate,
+            "geometry_foundation_emergency_selection_reason": decision.emergency_selection_reason,
+            "geometry_foundation_selected_vs_observed_heading_error": None,
+            "geometry_foundation_selected_heading_reachable": None,
             "geometry_foundation_top_candidates": [
                 self.compact_candidate(candidate)
                 for candidate in decision.top_candidates
@@ -294,6 +324,11 @@ class GeometryFoundationController:
             "min_total_clearance": candidate.min_total_clearance,
             "clearance_trend": candidate.clearance_trend,
             "collision_imminent": candidate.collision_imminent,
+            "current_body_clearance": candidate.current_body_clearance,
+            "current_head_clearance": candidate.current_head_clearance,
+            "current_boundary_clearance": candidate.current_boundary_clearance,
+            "current_total_clearance": candidate.current_total_clearance,
+            "current_clearance_included": candidate.current_clearance_included,
             "survival_score": candidate.survival_score,
             "intent_score": candidate.intent_score,
             "turn_cost_score": candidate.turn_cost_score,
@@ -321,6 +356,7 @@ class GeometryFoundationController:
             + self._normalized_boundary(min_boundary) * self.W_BOUNDARY_CLEARANCE
             + self._normalized_clearance(trend) * self.W_CLEARANCE_TREND
         )
+        survival_score -= self._danger_buffer_penalty(min_body, min_head, min_total)
         if candidate.swept_collision_imminent:
             survival_score -= self.COLLISION_PENALTY
         if self._less_than(min_total, -perception_state.my_radius):
@@ -350,6 +386,11 @@ class GeometryFoundationController:
             diagnostic_score=diagnostic_score,
             total_score=total_score,
             rejection_reason=rejection_reason,
+            current_body_clearance=candidate.current_body_clearance,
+            current_head_clearance=candidate.current_head_clearance,
+            current_boundary_clearance=candidate.current_boundary_clearance,
+            current_total_clearance=candidate.current_total_clearance,
+            current_clearance_included=candidate.current_clearance_included,
         )
 
     def _intent_score(self, perception_state, intent: IntentContext, candidate: CandidateGeometry) -> float:
@@ -381,6 +422,15 @@ class GeometryFoundationController:
         if self._less_than(candidate.swept_min_boundary_clearance, 0.0):
             return "boundary_suicide"
         return None
+
+    def _least_bad_sort_key(self, candidate: TrajectoryCandidate) -> tuple[float, float, float, float, float]:
+        return (
+            -self._finite_or_default(candidate.min_total_clearance, -9999.0),
+            -self._finite_or_default(candidate.clearance_trend, -9999.0),
+            -self._finite_or_default(candidate.min_body_clearance, -9999.0),
+            -self._finite_or_default(candidate.min_head_clearance, -9999.0),
+            -candidate.turn_cost_score,
+        )
 
     def _best_materially_safer_candidate(
         self,
@@ -497,3 +547,19 @@ class GeometryFoundationController:
         if value is None:
             return 0.0
         return max(0.0, min(1.0, value / LiveGeometryAnalyzer.RADAR_DISTANCE))
+
+    @classmethod
+    def _danger_buffer_penalty(
+        cls,
+        body_clearance: float | None,
+        head_clearance: float | None,
+        total_clearance: float | None,
+    ) -> float:
+        penalty = 0.0
+        if body_clearance is not None and body_clearance < cls.BODY_DANGER_CLEARANCE:
+            penalty += (cls.BODY_DANGER_CLEARANCE - body_clearance) * cls.DANGER_BUFFER_PENALTY_PER_UNIT
+        if head_clearance is not None and head_clearance < cls.HEAD_DANGER_CLEARANCE:
+            penalty += (cls.HEAD_DANGER_CLEARANCE - head_clearance) * cls.DANGER_BUFFER_PENALTY_PER_UNIT
+        if total_clearance is not None and total_clearance < cls.TOTAL_DANGER_CLEARANCE:
+            penalty += (cls.TOTAL_DANGER_CLEARANCE - total_clearance) * cls.DANGER_BUFFER_PENALTY_PER_UNIT
+        return penalty

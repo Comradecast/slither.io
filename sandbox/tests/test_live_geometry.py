@@ -130,9 +130,48 @@ def test_swept_trajectory_honors_turn_rate_instead_of_instant_reversal():
 
     reversal = analyzer.swept_trajectory_clearance(perception, math.pi)
 
-    assert reversal.samples[0].x > 0.0
+    assert reversal.samples[0].frame == 0
+    assert reversal.samples[1].x > 0.0
     assert reversal.samples[-1].heading != pytest.approx(math.pi)
     assert reversal.min_body_clearance < 30.0
+
+
+def test_swept_trajectory_includes_current_t0_clearance():
+    analyzer = LiveGeometryAnalyzer()
+    perception = _state(obstacles=[_body(-12.0, 0.0)], my_speed=200.0)
+
+    away = analyzer.swept_trajectory_clearance(perception, 0.0)
+
+    assert away.samples[0].frame == 0
+    assert away.samples[0].elapsed == 0.0
+    assert away.current_clearance_included is True
+    assert away.current_body_clearance == pytest.approx(away.samples[0].body_clearance)
+    assert away.min_total_clearance == pytest.approx(away.current_total_clearance)
+    assert away.collision_imminent is True
+
+
+def test_current_negative_body_clearance_marks_candidate_collision_imminent():
+    analyzer = LiveGeometryAnalyzer()
+    perception = _state(obstacles=[_body(12.0, 0.0)], my_speed=200.0)
+
+    away = analyzer.candidate_geometry(perception, math.pi)
+
+    assert away.current_body_clearance is not None
+    assert away.current_body_clearance < 0.0
+    assert away.swept_collision_imminent is True
+    assert away.reason == "negative_swept_body_clearance"
+
+
+def test_near_zero_positive_clearance_receives_danger_penalty():
+    analyzer = LiveGeometryAnalyzer()
+    tight = analyzer.candidate_geometry(_state(obstacles=[_body(15.0, 0.0)]), math.pi / 2)
+    clear = analyzer.candidate_geometry(_state(obstacles=[_body(150.0, 0.0)]), math.pi / 2)
+
+    assert tight.current_body_clearance is not None
+    assert 0.0 < tight.current_body_clearance < analyzer.BODY_DANGER_CLEARANCE
+    assert clear.current_body_clearance is not None
+    assert clear.current_body_clearance > analyzer.BODY_DANGER_CLEARANCE
+    assert tight.score < clear.score
 
 
 def test_body_capsules_block_between_sampled_body_points():

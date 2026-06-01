@@ -97,6 +97,11 @@ class SweptTrajectoryClearance:
     clearance_trend: float | None
     recovery_score: float
     collision_imminent: bool
+    current_body_clearance: float | None = None
+    current_head_clearance: float | None = None
+    current_boundary_clearance: float | None = None
+    current_total_clearance: float | None = None
+    current_clearance_included: bool = False
 
 
 @dataclass(frozen=True)
@@ -128,6 +133,11 @@ class CandidateGeometry:
     turn_cost: float
     score: float
     reason: str | None
+    current_body_clearance: float | None = None
+    current_head_clearance: float | None = None
+    current_boundary_clearance: float | None = None
+    current_total_clearance: float | None = None
+    current_clearance_included: bool = False
 
 
 @dataclass(frozen=True)
@@ -169,6 +179,9 @@ class LiveGeometryAnalyzer:
     BODY_SAFETY_BUFFER = 2.0
     HEAD_SAFETY_BUFFER = 2.0
     BOUNDARY_SAFETY_BUFFER = 0.0
+    BODY_DANGER_CLEARANCE = 30.0
+    HEAD_DANGER_CLEARANCE = 50.0
+    TOTAL_DANGER_CLEARANCE = 30.0
     MAX_TURN_RADIANS_PER_SAMPLE = Config.BASE_TURN_RATE * PROJECTED_DT
     W_SWEPT_TOTAL_CLEARANCE = 1000.0
     W_SWEPT_BODY_CLEARANCE = 700.0
@@ -179,6 +192,7 @@ class LiveGeometryAnalyzer:
     W_BOUNDARY = 160.0
     W_TURN_COST = 35.0
     COLLISION_IMMINENT_PENALTY = 2000.0
+    DANGER_BUFFER_PENALTY_PER_UNIT = 55.0
 
     @staticmethod
     def normalize_angle(angle: float) -> float:
@@ -547,6 +561,7 @@ class LiveGeometryAnalyzer:
             + self._normalized_boundary(boundary_clearance) * self.W_BOUNDARY
             - turn_cost * self.W_TURN_COST
         )
+        score -= self._danger_buffer_penalty(body_clearance, head_clearance, total_clearance)
         if swept.collision_imminent:
             score -= self.COLLISION_IMMINENT_PENALTY
         reason = None
@@ -592,6 +607,11 @@ class LiveGeometryAnalyzer:
             turn_cost=turn_cost,
             score=score,
             reason=reason,
+            current_body_clearance=swept.current_body_clearance,
+            current_head_clearance=swept.current_head_clearance,
+            current_boundary_clearance=swept.current_boundary_clearance,
+            current_total_clearance=swept.current_total_clearance,
+            current_clearance_included=swept.current_clearance_included,
         )
 
     def swept_trajectory_clearance(
@@ -616,6 +636,23 @@ class LiveGeometryAnalyzer:
         horizon_set = set(self.PROJECTED_CLEARANCE_HORIZONS)
         max_horizon = max(self.PROJECTED_CLEARANCE_HORIZONS)
         target_heading = self.normalize_angle(heading)
+
+        current_sample = self._trajectory_sample(
+            perception,
+            frame=0,
+            elapsed=0.0,
+            x=x,
+            y=y,
+            heading=current_heading,
+            body_capsules=body_capsules,
+            head_disks=head_disks,
+        )
+        body_clearances.append(current_sample.body_clearance)
+        head_clearances.append(current_sample.head_clearance)
+        boundary_clearances.append(current_sample.boundary_clearance)
+        min_clearances.append(current_sample.min_clearance)
+        samples.append(current_sample)
+
         for frame in range(1, max_horizon + 1):
             delta = self.normalize_angle(target_heading - current_heading)
             clamped_delta = max(
@@ -628,34 +665,21 @@ class LiveGeometryAnalyzer:
             elapsed = frame * self.PROJECTED_DT
             if frame not in horizon_set:
                 continue
-            body_clearance = self.nearest_clearance_to_body_capsules(x, y, body_capsules)
-            head_clearance = self.nearest_clearance_to_projected_heads(x, y, head_disks, elapsed)
-            boundary_clearance = (
-                Config.WORLD_RADIUS
-                - math.hypot(x, y)
-                - self.player_radius(perception)
-                - self.BOUNDARY_SAFETY_BUFFER
-            )
-            min_clearance = self._min_or_none([
-                body_clearance,
-                head_clearance,
-                boundary_clearance,
-            ])
-            body_clearances.append(body_clearance)
-            head_clearances.append(head_clearance)
-            boundary_clearances.append(boundary_clearance)
-            min_clearances.append(min_clearance)
-            samples.append(TrajectorySample(
+            sample = self._trajectory_sample(
+                perception,
                 frame=frame,
                 elapsed=elapsed,
                 x=x,
                 y=y,
                 heading=current_heading,
-                body_clearance=body_clearance,
-                head_clearance=head_clearance,
-                boundary_clearance=boundary_clearance,
-                min_clearance=min_clearance,
-            ))
+                body_capsules=body_capsules,
+                head_disks=head_disks,
+            )
+            body_clearances.append(sample.body_clearance)
+            head_clearances.append(sample.head_clearance)
+            boundary_clearances.append(sample.boundary_clearance)
+            min_clearances.append(sample.min_clearance)
+            samples.append(sample)
 
         first_clearance = min_clearances[0] if min_clearances else None
         last_clearance = min_clearances[-1] if min_clearances else None
@@ -683,14 +707,57 @@ class LiveGeometryAnalyzer:
             clearance_trend=clearance_trend,
             recovery_score=recovery_score,
             collision_imminent=collision_imminent,
+            current_body_clearance=current_sample.body_clearance,
+            current_head_clearance=current_sample.head_clearance,
+            current_boundary_clearance=current_sample.boundary_clearance,
+            current_total_clearance=current_sample.min_clearance,
+            current_clearance_included=True,
+        )
+
+    def _trajectory_sample(
+        self,
+        perception: PerceptionState,
+        *,
+        frame: int,
+        elapsed: float,
+        x: float,
+        y: float,
+        heading: float,
+        body_capsules: tuple[BodyCapsule, ...],
+        head_disks: tuple[HeadDisk, ...],
+    ) -> TrajectorySample:
+        body_clearance = self.nearest_clearance_to_body_capsules(x, y, body_capsules)
+        head_clearance = self.nearest_clearance_to_projected_heads(x, y, head_disks, elapsed)
+        boundary_clearance = (
+            Config.WORLD_RADIUS
+            - math.hypot(x, y)
+            - self.player_radius(perception)
+            - self.BOUNDARY_SAFETY_BUFFER
+        )
+        min_clearance = self._min_or_none([
+            body_clearance,
+            head_clearance,
+            boundary_clearance,
+        ])
+        return TrajectorySample(
+            frame=frame,
+            elapsed=elapsed,
+            x=x,
+            y=y,
+            heading=heading,
+            body_clearance=body_clearance,
+            head_clearance=head_clearance,
+            boundary_clearance=boundary_clearance,
+            min_clearance=min_clearance,
         )
 
     def _projected_clearance_from_swept(
         self,
         swept: SweptTrajectoryClearance,
     ) -> dict[str, float | None]:
-        body_clearances = [sample.body_clearance for sample in swept.samples]
-        head_clearances = [sample.head_clearance for sample in swept.samples]
+        future_samples = [sample for sample in swept.samples if sample.frame > 0]
+        body_clearances = [sample.body_clearance for sample in future_samples]
+        head_clearances = [sample.head_clearance for sample in future_samples]
         while len(body_clearances) < 4:
             body_clearances.append(None)
         while len(head_clearances) < 4:
@@ -708,6 +775,22 @@ class LiveGeometryAnalyzer:
             "min_projected_head_clearance": swept.min_head_clearance,
             "clearance_trend": swept.clearance_trend,
         }
+
+    @classmethod
+    def _danger_buffer_penalty(
+        cls,
+        body_clearance: float | None,
+        head_clearance: float | None,
+        total_clearance: float | None,
+    ) -> float:
+        penalty = 0.0
+        if body_clearance is not None and body_clearance < cls.BODY_DANGER_CLEARANCE:
+            penalty += (cls.BODY_DANGER_CLEARANCE - body_clearance) * cls.DANGER_BUFFER_PENALTY_PER_UNIT
+        if head_clearance is not None and head_clearance < cls.HEAD_DANGER_CLEARANCE:
+            penalty += (cls.HEAD_DANGER_CLEARANCE - head_clearance) * cls.DANGER_BUFFER_PENALTY_PER_UNIT
+        if total_clearance is not None and total_clearance < cls.TOTAL_DANGER_CLEARANCE:
+            penalty += (cls.TOTAL_DANGER_CLEARANCE - total_clearance) * cls.DANGER_BUFFER_PENALTY_PER_UNIT
+        return penalty
 
     @staticmethod
     def distance_point_to_segment(

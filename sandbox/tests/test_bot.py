@@ -493,6 +493,24 @@ def test_controller_decision_includes_live_geometry_comparison_telemetry():
     assert controller.last_decision["geometry_radar_clearance_disagreement"] in {True, False}
 
 
+def test_geometry_foundation_decision_includes_current_clearance_telemetry():
+    Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = True
+    Config.LEGACY_CONTROLLER_TELEMETRY_ENABLED = True
+    snake = Snake(1, 0, 0, 0)
+    enemy = Snake(2, 20, 0, 0)
+    enemy.segments = [Vector2(20, 0)]
+    controller = BotController(snake)
+
+    controller.update([snake, enemy], [])
+
+    assert controller.last_decision["controller_architecture"] == "geometry_foundation"
+    assert controller.last_decision["geometry_foundation_current_clearance_included"] is True
+    assert controller.last_decision["geometry_foundation_current_body_clearance"] is not None
+    assert "geometry_foundation_no_safe_candidate" in controller.last_decision
+    assert "geometry_foundation_selected_vs_observed_heading_error" in controller.last_decision
+    assert controller.last_decision["geometry_foundation_selected_heading_reachable"] is None
+
+
 class _FixedStrategy:
     def decide(self, perception_state):
         return StrategyResult(

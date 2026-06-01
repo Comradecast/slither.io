@@ -4,9 +4,12 @@ from sandbox.extension_bridge.bot_bridge import (
     _build_compact_record,
     activate_runtime_client,
     apply_runtime_behavior_mode,
+    client_recording_protocol_version,
     enemy_snakes_from_browser_payloads,
     finalize_recording_session,
     food_from_browser_payload,
+    has_supported_recording_protocol,
+    is_explicit_recording_control,
     is_active_runtime_client,
     set_recording_enabled,
     snake_from_browser_payload,
@@ -31,9 +34,11 @@ def _runtime_state(tmp_path: Path) -> dict[str, object]:
         "recording_session": None,
         "last_recording_result": None,
         "recording_enabled": False,
+        "recording_snake_id": None,
         "behavior_mode": "normal",
         "active_client_id": None,
         "next_client_id": 0,
+        "warned_unsupported_recording_clients": set(),
     }
 
 
@@ -94,7 +99,7 @@ def test_repeated_recording_true_packets_do_not_create_multiple_sessions(tmp_pat
 
     assert state["recording_enabled"] is True
     assert state["recording_session"] is first_session
-    assert len(list((tmp_path / "reports" / "session_recordings").glob("*.jsonl"))) == 0
+    assert len(list((tmp_path / "reports" / "session_recordings").glob("*.jsonl"))) == 1
 
 
 def test_repeated_recording_false_packets_do_not_finalize_repeatedly(tmp_path):
@@ -121,6 +126,75 @@ def test_death_event_finalization_is_idempotent(tmp_path):
     assert first is not None
     assert second is None
     assert state["recording_session"] is None
+
+
+def test_recording_control_requires_explicit_manual_recording_toggle():
+    assert is_explicit_recording_control({
+        "control_event": "manual_recording_toggle",
+        "control": {"recording_enabled": False},
+        "my_snake": {"id": 1},
+        "snakes": [],
+        "foods": [],
+    }) is True
+    assert is_explicit_recording_control({
+        "control_event": "behavior_mode_toggle",
+        "control": {"recording_enabled": False},
+    }) is False
+    assert is_explicit_recording_control({
+        "control": {"recording_enabled": False},
+    }) is False
+
+
+def test_bridge_requires_versioned_recording_protocol():
+    assert client_recording_protocol_version({
+        "client_runtime": {"recording_protocol_version": 2},
+    }) == 2
+    assert has_supported_recording_protocol({
+        "client_runtime": {"recording_protocol_version": 2},
+    }) is True
+    assert has_supported_recording_protocol({
+        "client_runtime": {"recording_protocol_version": 1},
+    }) is False
+    assert has_supported_recording_protocol({
+        "control": {"recording_enabled": True},
+    }) is False
+
+
+def test_bridge_source_rejects_stale_runtime_before_recording_or_control():
+    source = _source()
+
+    stale_check = source[source.index("if not has_supported_recording_protocol(data):"):]
+    assert source.index("if not has_supported_recording_protocol(data):") < source.index(
+        "if is_explicit_recording_control(data):"
+    )
+    assert "stale extension runtime" in stale_check
+    assert "recording_error" in stale_check
+    assert "await websocket.send(json.dumps(response))" in stale_check
+    assert "continue" in stale_check
+    assert "C:\\dev\\slither_extension\\inject.js" in source
+    assert 'data.get("control_event") == "manual_recording_toggle"' in source
+
+
+def test_recording_session_creates_empty_file_on_start(tmp_path):
+    state = _runtime_state(tmp_path)
+
+    set_recording_enabled(state, True, source="bot_control")
+    session = state["recording_session"]
+
+    assert isinstance(session, dict)
+    assert Path(session["path"]).exists()
+
+
+def test_recording_session_tracks_snake_identity(tmp_path):
+    state = _runtime_state(tmp_path)
+
+    set_recording_enabled(state, True, source="bot_control")
+    assert state["recording_snake_id"] is None
+    state["recording_snake_id"] = "snake-a"
+    result = finalize_recording_session(state, reason="snake_id_changed")
+
+    assert result is not None
+    assert state["recording_snake_id"] is None
 
 
 def test_snake_payload_preserves_live_scale_body_facts():
@@ -236,6 +310,15 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
             "geometry_foundation_min_total_clearance": 42.0,
             "geometry_foundation_clearance_trend": 8.0,
             "geometry_foundation_collision_imminent": False,
+            "geometry_foundation_current_body_clearance": 44.0,
+            "geometry_foundation_current_head_clearance": 66.0,
+            "geometry_foundation_current_boundary_clearance": 1510.0,
+            "geometry_foundation_current_total_clearance": 44.0,
+            "geometry_foundation_current_clearance_included": True,
+            "geometry_foundation_no_safe_candidate": False,
+            "geometry_foundation_emergency_selection_reason": None,
+            "geometry_foundation_selected_vs_observed_heading_error": None,
+            "geometry_foundation_selected_heading_reachable": None,
             "geometry_foundation_rejected_count": 1,
             "geometry_foundation_post_invariant_heading": 1.25,
             "geometry_foundation_invariant_overridden": False,
@@ -258,6 +341,11 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
                     "min_total_clearance": 42.0,
                     "clearance_trend": 8.0,
                     "collision_imminent": False,
+                    "current_body_clearance": 44.0,
+                    "current_head_clearance": 66.0,
+                    "current_boundary_clearance": 1510.0,
+                    "current_total_clearance": 44.0,
+                    "current_clearance_included": True,
                     "survival_score": 820.0,
                     "intent_score": 40.0,
                     "turn_cost_score": -10.0,
@@ -404,6 +492,13 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["geometry_foundation_selected_score"] == 900.0
     assert record["geometry_foundation_min_total_clearance"] == 42.0
     assert record["geometry_foundation_collision_imminent"] is False
+    assert record["geometry_foundation_current_body_clearance"] == 44.0
+    assert record["geometry_foundation_current_head_clearance"] == 66.0
+    assert record["geometry_foundation_current_total_clearance"] == 44.0
+    assert record["geometry_foundation_current_clearance_included"] is True
+    assert record["geometry_foundation_no_safe_candidate"] is False
+    assert record["geometry_foundation_selected_vs_observed_heading_error"] is None
+    assert record["geometry_foundation_selected_heading_reachable"] is None
     assert record["geometry_foundation_rejected_count"] == 1
     assert record["geometry_foundation_post_invariant_heading"] == 1.25
     assert record["geometry_foundation_invariant_overridden"] is False
@@ -415,6 +510,8 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["geometry_vs_legacy_score_delta"] == 180.0
     assert len(record["geometry_foundation_top_candidates"]) == 5
     assert record["geometry_foundation_top_candidates"][0]["min_total_clearance"] == 42.0
+    assert record["geometry_foundation_top_candidates"][0]["current_total_clearance"] == 44.0
+    assert record["geometry_foundation_top_candidates"][0]["current_clearance_included"] is True
     assert record["requested_heading_risk"] == 1.5
     assert record["final_heading_risk"] == 0.25
     assert record["fallback_materially_safer"] is False

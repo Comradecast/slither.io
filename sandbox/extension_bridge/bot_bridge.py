@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import os
 import sys
@@ -10,6 +11,16 @@ from collections import deque
 from pathlib import Path
 
 import websockets
+
+
+logging.getLogger("websockets").setLevel(logging.CRITICAL)
+logging.getLogger("websockets.server").setLevel(logging.CRITICAL)
+logging.getLogger("websockets.asyncio.server").setLevel(logging.CRITICAL)
+
+REQUIRED_RECORDING_PROTOCOL_VERSION = 2
+EXTENSION_RUNTIME_HINT = (
+    r"C:\dev\slither_extension\inject.js or sandbox/extension_runtime/inject.js"
+)
 
 
 def resolve_repo_root() -> Path:
@@ -65,9 +76,11 @@ def create_runtime_state() -> dict[str, object]:
         "recording_session": None,
         "last_recording_result": None,
         "recording_enabled": False,
+        "recording_snake_id": None,
         "behavior_mode": "normal",
         "active_client_id": None,
         "next_client_id": 0,
+        "warned_unsupported_recording_clients": set(),
     }
 
 
@@ -109,6 +122,50 @@ def set_recording_enabled(
         start_recording_session(runtime_state, source=source)
         return None
     return finalize_recording_session(runtime_state, reason=stop_reason)
+
+
+def is_explicit_recording_control(data: dict[str, object]) -> bool:
+    control = data.get("control") if isinstance(data.get("control"), dict) else {}
+    if "recording_enabled" not in control:
+        return False
+    return data.get("control_event") == "manual_recording_toggle"
+
+
+def client_recording_protocol_version(data: dict[str, object]) -> int | None:
+    runtime = data.get("client_runtime") if isinstance(data.get("client_runtime"), dict) else {}
+    value = runtime.get("recording_protocol_version")
+    if isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def has_supported_recording_protocol(data: dict[str, object]) -> bool:
+    version = client_recording_protocol_version(data)
+    return version is not None and version >= REQUIRED_RECORDING_PROTOCOL_VERSION
+
+
+def append_control_telemetry(
+    telemetry_path: Path,
+    run_id: object,
+    data: dict[str, object],
+) -> None:
+    with telemetry_path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({
+            "timestamp": time.time(),
+            "run_id": run_id,
+            "raw_data": data,
+            "decision": None,
+            "action": None,
+            "event": {
+                "type": "control",
+                "control_event": data.get("control_event"),
+                "control_event_id": data.get("control_event_id"),
+                "recording_protocol_version": client_recording_protocol_version(data),
+            },
+        }) + "\n")
 
 
 def runtime_decision_metadata(decision: dict[str, object] | None) -> dict[str, object] | None:
@@ -282,6 +339,8 @@ def start_recording_session(
     }
     runtime_state["recording_session"] = session
     runtime_state["last_recording_result"] = None
+    runtime_state["recording_snake_id"] = None
+    recording_path.touch(exist_ok=True)
     print(f"Started session recording: {recording_path}")
     return session
 
@@ -404,6 +463,11 @@ def _compact_geometry_foundation_candidates(candidates: object) -> list[dict[str
             "min_total_clearance": candidate.get("min_total_clearance"),
             "clearance_trend": candidate.get("clearance_trend"),
             "collision_imminent": candidate.get("collision_imminent"),
+            "current_body_clearance": candidate.get("current_body_clearance"),
+            "current_head_clearance": candidate.get("current_head_clearance"),
+            "current_boundary_clearance": candidate.get("current_boundary_clearance"),
+            "current_total_clearance": candidate.get("current_total_clearance"),
+            "current_clearance_included": candidate.get("current_clearance_included"),
             "survival_score": candidate.get("survival_score"),
             "intent_score": candidate.get("intent_score"),
             "turn_cost_score": candidate.get("turn_cost_score"),
@@ -461,6 +525,15 @@ def _build_compact_record(
         "geometry_foundation_min_total_clearance": decision.get("geometry_foundation_min_total_clearance") if isinstance(decision, dict) else None,
         "geometry_foundation_clearance_trend": decision.get("geometry_foundation_clearance_trend") if isinstance(decision, dict) else None,
         "geometry_foundation_collision_imminent": decision.get("geometry_foundation_collision_imminent") if isinstance(decision, dict) else None,
+        "geometry_foundation_current_body_clearance": decision.get("geometry_foundation_current_body_clearance") if isinstance(decision, dict) else None,
+        "geometry_foundation_current_head_clearance": decision.get("geometry_foundation_current_head_clearance") if isinstance(decision, dict) else None,
+        "geometry_foundation_current_boundary_clearance": decision.get("geometry_foundation_current_boundary_clearance") if isinstance(decision, dict) else None,
+        "geometry_foundation_current_total_clearance": decision.get("geometry_foundation_current_total_clearance") if isinstance(decision, dict) else None,
+        "geometry_foundation_current_clearance_included": decision.get("geometry_foundation_current_clearance_included") if isinstance(decision, dict) else None,
+        "geometry_foundation_no_safe_candidate": decision.get("geometry_foundation_no_safe_candidate") if isinstance(decision, dict) else None,
+        "geometry_foundation_emergency_selection_reason": decision.get("geometry_foundation_emergency_selection_reason") if isinstance(decision, dict) else None,
+        "geometry_foundation_selected_vs_observed_heading_error": decision.get("geometry_foundation_selected_vs_observed_heading_error") if isinstance(decision, dict) else None,
+        "geometry_foundation_selected_heading_reachable": decision.get("geometry_foundation_selected_heading_reachable") if isinstance(decision, dict) else None,
         "geometry_foundation_top_candidates": _compact_geometry_foundation_candidates(
             decision.get("geometry_foundation_top_candidates") if isinstance(decision, dict) else None
         ),
@@ -666,6 +739,7 @@ def finalize_recording_session(runtime_state: dict[str, object], *, reason: str)
     }
     runtime_state["recording_session"] = None
     runtime_state["last_recording_result"] = result
+    runtime_state["recording_snake_id"] = None
     print(
         f"Finished session recording: {result['path']} "
         f"({result['frames_written']} records, reason={reason})"
@@ -704,7 +778,6 @@ async def bot_handler(websocket, runtime_state: dict[str, object]):
             data = json.loads(message)
             control = data.get("control") if isinstance(data.get("control"), dict) else {}
             bot_enabled = control.get("bot_enabled", True) is not False
-            recording_enabled = control.get("recording_enabled", False) is True
             behavior_mode = apply_runtime_behavior_mode(
                 runtime_state,
                 control.get("behavior_mode") if "behavior_mode" in control else None,
@@ -714,29 +787,60 @@ async def bot_handler(websocket, runtime_state: dict[str, object]):
             )
             response = {
                 "bot_enabled": bot_enabled,
-                "recording_enabled": recording_enabled,
+                "recording_enabled": runtime_state.get("recording_enabled") is True,
                 "observe_only": not bot_enabled,
                 "behavior_mode": behavior_mode,
             }
 
+            if data.get("control_event") is not None:
+                try:
+                    append_control_telemetry(telemetry_path, run_manifest["run_id"], data)
+                    stats["records_written"] += 1
+                except Exception as exc:
+                    print(f"Failed to write control telemetry: {exc}")
+
+            if not has_supported_recording_protocol(data):
+                warned_clients = runtime_state.get("warned_unsupported_recording_clients")
+                if not isinstance(warned_clients, set):
+                    warned_clients = set()
+                    runtime_state["warned_unsupported_recording_clients"] = warned_clients
+                if client_id not in warned_clients:
+                    warned_clients.add(client_id)
+                    print(
+                        "Unsupported or stale extension runtime connected: "
+                        f"recording_protocol_version={client_recording_protocol_version(data)!r}; "
+                        f"required>={REQUIRED_RECORDING_PROTOCOL_VERSION}. "
+                        f"Reload the Firefox extension using {EXTENSION_RUNTIME_HINT}."
+                    )
+                response["bot_enabled"] = False
+                response["observe_only"] = True
+                response["recording_enabled"] = False
+                response["recording_error"] = (
+                    f"stale extension runtime; reload Firefox extension using {EXTENSION_RUNTIME_HINT}"
+                )
+                await websocket.send(json.dumps(response))
+                continue
+
             recording_result = None
-            if recording_enabled:
-                set_recording_enabled(
-                    runtime_state,
-                    True,
-                    source="bot_control" if bot_enabled else "manual_control",
-                )
-            else:
-                recording_result = set_recording_enabled(
-                    runtime_state,
-                    False,
-                    source="bot_control" if bot_enabled else "manual_control",
-                    stop_reason="manual_stop",
-                )
-                if recording_result is not None:
-                    response["recording_enabled"] = False
-                    response["recording_stopped"] = True
-                    response["recording_path"] = recording_result["path"]
+            if is_explicit_recording_control(data):
+                requested_recording_enabled = control.get("recording_enabled") is True
+                if requested_recording_enabled:
+                    set_recording_enabled(
+                        runtime_state,
+                        True,
+                        source="bot_control" if bot_enabled else "manual_control",
+                    )
+                else:
+                    recording_result = set_recording_enabled(
+                        runtime_state,
+                        False,
+                        source="bot_control" if bot_enabled else "manual_control",
+                        stop_reason="manual_stop",
+                    )
+                    if recording_result is not None:
+                        response["recording_stopped"] = True
+                        response["recording_path"] = recording_result["path"]
+                response["recording_enabled"] = runtime_state.get("recording_enabled") is True
 
             if session_event is not None:
                 append_recording_record(
@@ -750,9 +854,9 @@ async def bot_handler(websocket, runtime_state: dict[str, object]):
                     runtime_state["recording_enabled"] = False
                     recording_result = finalize_recording_session(runtime_state, reason="death_event")
                     if recording_result is not None:
-                        response["recording_enabled"] = False
                         response["recording_stopped"] = True
                         response["recording_path"] = recording_result["path"]
+                    response["recording_enabled"] = False
 
             my_snake_data = data.get("my_snake")
             snakes_data = data.get("snakes", [])
@@ -762,6 +866,36 @@ async def bot_handler(websocket, runtime_state: dict[str, object]):
             if not my_snake_data:
                 await websocket.send(json.dumps(response))
                 continue
+
+            if isinstance(my_snake_data, dict):
+                current_snake_id = my_snake_data.get("id")
+                if isinstance(runtime_state.get("recording_session"), dict):
+                    recording_snake_id = runtime_state.get("recording_snake_id")
+                    if recording_snake_id is None:
+                        runtime_state["recording_snake_id"] = current_snake_id
+                    elif current_snake_id != recording_snake_id:
+                        inferred_event = {
+                            "type": "death_inferred",
+                            "reason": "snake_id_changed",
+                            "previous_snake_id": recording_snake_id,
+                            "current_snake_id": current_snake_id,
+                        }
+                        append_recording_record(
+                            runtime_state,
+                            raw_data=data,
+                            decision=None,
+                            action=None,
+                            event=inferred_event,
+                        )
+                        runtime_state["recording_enabled"] = False
+                        recording_result = finalize_recording_session(
+                            runtime_state,
+                            reason="snake_id_changed",
+                        )
+                        if recording_result is not None:
+                            response["recording_stopped"] = True
+                            response["recording_path"] = recording_result["path"]
+                        response["recording_enabled"] = False
 
             Config.WORLD_RADIUS = map_radius
             Config.AI_VISION_RADIUS = 3000.0
@@ -863,7 +997,12 @@ async def main():
     print(f"Live run id: {manifest['run_id']}")
     print(f"Manifest: {manifest_path}")
     print(f"Telemetry: {telemetry_path}")
-    async with websockets.serve(lambda ws: bot_handler(ws, runtime_state), "localhost", 8765):
+    async with websockets.serve(
+        lambda ws: bot_handler(ws, runtime_state),
+        "localhost",
+        8765,
+        logger=logging.getLogger("websockets"),
+    ):
         await asyncio.Future()
 
 

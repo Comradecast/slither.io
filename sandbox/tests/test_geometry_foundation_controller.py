@@ -84,6 +84,81 @@ def test_recovery_is_geometric_not_mode_cooldown():
     assert decision.reason != StrategyMode.RECOVER_AFTER_PRESSURE.value
 
 
+def test_no_safe_candidate_telemetry_when_all_candidates_imminent():
+    snake = Snake(1, 0, 0, 0)
+    perception = BotController(snake).perception.build(
+        snake,
+        [snake, _enemy_body(8, 0)],
+        [],
+    )
+    controller = GeometryFoundationController()
+    decision = controller.decide(perception, IntentContext(kind="survive", reason="test"))
+    invariant = controller.final_safety_invariant_check(perception, decision)
+    telemetry = controller.telemetry(decision, invariant)
+
+    assert decision.no_safe_candidate is True
+    assert decision.emergency_selection_reason == "all_candidates_collision_imminent"
+    assert invariant.reason == "all_candidates_collision_imminent"
+    assert telemetry["geometry_foundation_no_safe_candidate"] is True
+    assert telemetry["geometry_foundation_invariant_reason"] == "all_candidates_collision_imminent"
+    assert telemetry["geometry_foundation_current_clearance_included"] is True
+
+
+def test_least_bad_candidate_sort_uses_explicit_clearance_order():
+    controller = GeometryFoundationController()
+
+    def candidate(
+        heading,
+        *,
+        total,
+        trend,
+        body,
+        head,
+        turn_cost,
+    ):
+        return TrajectoryCandidate(
+            heading=heading,
+            boost=False,
+            samples=(),
+            min_body_clearance=body,
+            min_head_clearance=head,
+            min_boundary_clearance=1000.0,
+            min_total_clearance=total,
+            clearance_trend=trend,
+            collision_imminent=True,
+            survival_score=-100.0,
+            intent_score=0.0,
+            turn_cost_score=turn_cost,
+            diagnostic_score=0.0,
+            total_score=-100.0,
+            rejection_reason="collision_imminent",
+        )
+
+    lower_total = candidate(0.0, total=-10.0, trend=100.0, body=100.0, head=100.0, turn_cost=0.0)
+    best_total = candidate(1.0, total=5.0, trend=-100.0, body=-20.0, head=-20.0, turn_cost=-50.0)
+    same_total_better_trend = candidate(2.0, total=5.0, trend=10.0, body=-20.0, head=-20.0, turn_cost=-50.0)
+    same_trend_better_body = candidate(3.0, total=5.0, trend=10.0, body=1.0, head=-20.0, turn_cost=-50.0)
+    same_body_better_head = candidate(4.0, total=5.0, trend=10.0, body=1.0, head=2.0, turn_cost=-50.0)
+    lowest_turn_cost = candidate(5.0, total=5.0, trend=10.0, body=1.0, head=2.0, turn_cost=-1.0)
+
+    ranked = sorted(
+        [
+            lower_total,
+            best_total,
+            same_total_better_trend,
+            same_trend_better_body,
+            same_body_better_head,
+            lowest_turn_cost,
+        ],
+        key=controller._least_bad_sort_key,
+    )
+
+    assert ranked[0] is lowest_turn_cost
+    assert ranked[1] is same_body_better_head
+    assert ranked[2] is same_trend_better_body
+    assert ranked[-1] is lower_total
+
+
 def test_shadow_target_no_longer_owns_heading():
     class ShadowLegacyStrategy:
         def decide(self, perception_state):
