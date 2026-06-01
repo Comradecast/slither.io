@@ -506,9 +506,43 @@ def test_geometry_foundation_decision_includes_current_clearance_telemetry():
     assert controller.last_decision["controller_architecture"] == "geometry_foundation"
     assert controller.last_decision["geometry_foundation_current_clearance_included"] is True
     assert controller.last_decision["geometry_foundation_current_body_clearance"] is not None
+    assert controller.last_decision["geometry_foundation_effective_body_clearance"] is not None
+    assert controller.last_decision["geometry_foundation_effective_total_clearance"] is not None
+    assert controller.last_decision["geometry_foundation_effective_clearance_source"] is not None
+    assert controller.last_decision["geometry_foundation_clearance_pressure_level"] in {
+        "safe",
+        "caution",
+        "danger",
+        "collision",
+    }
     assert "geometry_foundation_no_safe_candidate" in controller.last_decision
+    assert "geometry_foundation_observed_movement_heading" in controller.last_decision
     assert "geometry_foundation_selected_vs_observed_heading_error" in controller.last_decision
     assert controller.last_decision["geometry_foundation_selected_heading_reachable"] is None
+
+
+def test_geometry_foundation_observed_movement_heading_after_two_frames():
+    Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = True
+    Config.LEGACY_CONTROLLER_TELEMETRY_ENABLED = False
+    snake = Snake(1, 0, 0, 0)
+    controller = BotController(snake)
+
+    controller.update([snake], [])
+    snake.pos = Vector2(10.0, 0.0)
+    controller.snake = snake
+    controller.update([snake], [])
+
+    assert controller.last_decision["geometry_foundation_observed_movement_heading"] == pytest.approx(0.0)
+    assert isinstance(
+        controller.last_decision["geometry_foundation_selected_vs_observed_heading_error"],
+        float,
+    )
+    assert controller.last_decision["geometry_foundation_selected_heading_reachable"] in {True, False}
+    assert controller.last_decision["geometry_foundation_turn_lag_pressure"] in {
+        "safe",
+        "caution",
+        "danger",
+    }
 
 
 class _FixedStrategy:

@@ -62,6 +62,7 @@ class BotController:
         self.live_geometry_controller = LiveGeometryController()
         self.geometry_foundation_controller = GeometryFoundationController()
         self.last_decision: dict | None = None
+        self._previous_head_position: Vector2 | None = None
         self._escape_boost_frames = 0
         self._escape_boost_cooldown = 0
         self._projected_collision_chain_length = 0
@@ -255,6 +256,7 @@ class BotController:
         return action
 
     def _update_geometry_foundation(self, perception_state, tick: int = 0) -> BotAction:
+        observed_movement_heading = self._observed_movement_heading(perception_state)
         intent = self.geometry_foundation_controller.derive_intent_context(perception_state)
         geometry_decision = self.geometry_foundation_controller.decide(perception_state, intent)
         invariant = self.geometry_foundation_controller.final_safety_invariant_check(
@@ -272,6 +274,7 @@ class BotController:
             geometry_decision,
             invariant,
             legacy_telemetry=legacy_telemetry,
+            observed_movement_heading=observed_movement_heading,
         )
         self.last_decision = {
             "controller_architecture": "geometry_foundation",
@@ -336,7 +339,18 @@ class BotController:
 
         self.snake.target_angle = action.target_angle
         self.snake.boosting = action.boost
+        self._previous_head_position = perception_state.my_head.copy()
         return action
+
+    def _observed_movement_heading(self, perception_state) -> float | None:
+        previous = self._previous_head_position
+        if previous is None:
+            return None
+        dx = perception_state.my_head.x - previous.x
+        dy = perception_state.my_head.y - previous.y
+        if dx == 0.0 and dy == 0.0:
+            return None
+        return math.atan2(dy, dx)
 
     def _legacy_controller_comparison(self, perception_state) -> dict[str, object]:
         strategy_result = self.strategy.decide(perception_state)

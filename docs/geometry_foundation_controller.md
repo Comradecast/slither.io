@@ -47,21 +47,47 @@ Candidate scoring is survival-first:
 
 ```text
 1. include current t0 clearance before future swept samples
-2. reject collision-imminent or boundary-suicide candidates
-3. min swept total clearance
-4. min swept body clearance
-5. min swept head clearance
-6. swept boundary clearance
-7. clearance trend
-8. intent bias
-9. turn cost
-10. radar/open-arc diagnostic bias
+2. combine trusted clearance sources into effective clearance
+3. reject collision-imminent or boundary-suicide candidates
+4. min effective total clearance
+5. min effective body clearance
+6. min effective head clearance
+7. effective boundary clearance
+8. clearance trend
+9. intent bias
+10. turn cost
+11. radar/open-arc diagnostic bias
 ```
 
 Food and turn cost cannot outrank survival. Radar/open-arc values remain useful
 diagnostics, but they are low-weight context rather than primary truth.
 Current negative body or head clearance is treated as immediate collision
 pressure even if later projected samples recover.
+
+Effective clearance is the strictest trusted signal available:
+
+```text
+effective_body_clearance = min(
+  legacy/current nearest_body_clearance,
+  current scale/capsule body clearance,
+  swept projected body clearance
+)
+
+effective_head_clearance = min(
+  legacy/current nearest_head_clearance,
+  current scale/capsule head clearance,
+  swept projected head clearance
+)
+
+effective_total_clearance = min(
+  effective_body_clearance,
+  effective_head_clearance,
+  current/swept boundary clearance
+)
+```
+
+If legacy/current clearance is stricter than capsule geometry, it overrides the
+optimistic geometry value for scoring, rejection, and emergency ordering.
 
 Soft danger buffers heavily penalize candidates before they go technically
 negative:
@@ -135,6 +161,7 @@ ordering:
 
 Telemetry marks this with `geometry_foundation_no_safe_candidate = true` and
 `geometry_foundation_invariant_reason = "all_candidates_collision_imminent"`.
+Those `min_*` values are effective clearances on the active candidate.
 
 ## Telemetry
 
@@ -160,10 +187,21 @@ geometry_foundation_current_head_clearance
 geometry_foundation_current_boundary_clearance
 geometry_foundation_current_total_clearance
 geometry_foundation_current_clearance_included
+geometry_foundation_effective_body_clearance
+geometry_foundation_effective_head_clearance
+geometry_foundation_effective_boundary_clearance
+geometry_foundation_effective_total_clearance
+geometry_foundation_clearance_model_delta
+geometry_foundation_legacy_body_clearance_used
+geometry_foundation_legacy_head_clearance_used
+geometry_foundation_effective_clearance_source
+geometry_foundation_clearance_pressure_level
 geometry_foundation_no_safe_candidate
 geometry_foundation_emergency_selection_reason
+geometry_foundation_observed_movement_heading
 geometry_foundation_selected_vs_observed_heading_error
 geometry_foundation_selected_heading_reachable
+geometry_foundation_turn_lag_pressure
 geometry_foundation_top_candidates
 geometry_foundation_rejected_count
 geometry_foundation_post_invariant_heading
@@ -178,3 +216,9 @@ legacy_safety_gate_reason
 geometry_vs_legacy_heading_delta
 geometry_vs_legacy_score_delta
 ```
+
+Clearance pressure is classified as `safe`, `caution`, `danger`, or
+`collision`. Body thresholds are 60/30/0 units; head thresholds are 80/50/0
+units. `BotController` now computes observed movement heading when it has a
+previous frame position. The first frame, or a frame with no movement, records
+the movement-heading fields as `None`.

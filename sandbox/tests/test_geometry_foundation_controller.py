@@ -9,6 +9,8 @@ from sandbox.bot.geometry_foundation_controller import (
     IntentContext,
     TrajectoryCandidate,
 )
+from sandbox.bot.live_geometry import CandidateGeometry
+from sandbox.bot.perception import PerceivedObstacle, PerceivedSnake, PerceptionState
 from sandbox.bot.strategy import StrategyMode, StrategyResult
 from sandbox.config import Config
 from sandbox.food import FoodItem
@@ -31,6 +33,67 @@ def _enemy_body(x, y):
     enemy = Snake(2, x, y, 0)
     enemy.segments = [Vector2(x, y), Vector2(x + 20, y), Vector2(x + 40, y)]
     return enemy
+
+
+def _perception_state(*, obstacles=None, snakes=None, my_scale=None):
+    return PerceptionState(
+        my_id=1,
+        my_head=Vector2(0.0, 0.0),
+        my_angle=0.0,
+        my_mass=10.0,
+        my_speed=20.0,
+        my_radius=6.0,
+        my_scale=my_scale,
+        boundary_distance=3000.0,
+        visible_obstacles=list(obstacles or []),
+        visible_snakes=list(snakes or []),
+    )
+
+
+def _candidate_geometry(
+    *,
+    heading=0.0,
+    body=100.0,
+    head=100.0,
+    boundary=1000.0,
+    trend=0.0,
+    turn_cost=0.0,
+):
+    total = min(body, head, boundary)
+    return CandidateGeometry(
+        heading=heading,
+        projected_body_clearance_t1=body,
+        projected_body_clearance_t3=body,
+        projected_body_clearance_t6=body,
+        projected_body_clearance_t10=body,
+        min_projected_body_clearance=body,
+        projected_head_clearance_t1=head,
+        projected_head_clearance_t3=head,
+        projected_head_clearance_t6=head,
+        projected_head_clearance_t10=head,
+        min_projected_head_clearance=head,
+        clearance_trend=trend,
+        radar_open_distance=1000.0,
+        angular_sector_blocked=False,
+        open_arc_alignment_score=0.0,
+        boundary_forward_distance=boundary,
+        swept_min_body_clearance=body,
+        swept_min_head_clearance=head,
+        swept_min_boundary_clearance=boundary,
+        swept_min_total_clearance=total,
+        swept_clearance_trend=trend,
+        swept_collision_imminent=False,
+        swept_recovery_score=1.0,
+        radar_open_but_swept_blocked=False,
+        turn_cost=turn_cost,
+        score=0.0,
+        reason=None,
+        current_body_clearance=body,
+        current_head_clearance=head,
+        current_boundary_clearance=boundary,
+        current_total_clearance=total,
+        current_clearance_included=True,
+    )
 
 
 def test_geometry_foundation_controller_active_by_default():
@@ -102,6 +165,8 @@ def test_no_safe_candidate_telemetry_when_all_candidates_imminent():
     assert telemetry["geometry_foundation_no_safe_candidate"] is True
     assert telemetry["geometry_foundation_invariant_reason"] == "all_candidates_collision_imminent"
     assert telemetry["geometry_foundation_current_clearance_included"] is True
+    assert telemetry["geometry_foundation_effective_total_clearance"] is not None
+    assert telemetry["geometry_foundation_effective_clearance_source"] is not None
 
 
 def test_least_bad_candidate_sort_uses_explicit_clearance_order():
@@ -157,6 +222,78 @@ def test_least_bad_candidate_sort_uses_explicit_clearance_order():
     assert ranked[1] is same_body_better_head
     assert ranked[2] is same_trend_better_body
     assert ranked[-1] is lower_total
+
+
+def test_effective_clearance_uses_stricter_legacy_body_clearance():
+    perception = _perception_state(
+        my_scale=0.1,
+        obstacles=[
+            PerceivedObstacle(
+                pos=Vector2(15.0, 0.0),
+                source_id=2,
+                distance=15.0,
+                radius=20.0,
+                scale=0.1,
+            )
+        ],
+    )
+    controller = GeometryFoundationController()
+    candidate = controller.decide(perception, IntentContext(kind="survive")).selected_candidate
+
+    assert candidate.current_body_clearance is not None
+    assert candidate.current_body_clearance > 0.0
+    assert candidate.effective_body_clearance is not None
+    assert candidate.effective_body_clearance < 0.0
+    assert candidate.legacy_body_clearance_used is True
+    assert candidate.collision_imminent is True
+
+
+def test_effective_clearance_uses_stricter_legacy_head_clearance():
+    perception = _perception_state(
+        my_scale=0.1,
+        snakes=[
+            PerceivedSnake(
+                id=2,
+                head=Vector2(15.0, 0.0),
+                mass=10.0,
+                distance=15.0,
+                radius=20.0,
+                heading=0.0,
+                speed=10.0,
+                scale=0.1,
+            )
+        ],
+    )
+    controller = GeometryFoundationController()
+    candidate = controller.decide(perception, IntentContext(kind="survive")).selected_candidate
+
+    assert candidate.current_head_clearance is not None
+    assert candidate.current_head_clearance > 0.0
+    assert candidate.effective_head_clearance is not None
+    assert candidate.effective_head_clearance < 0.0
+    assert candidate.legacy_head_clearance_used is True
+    assert candidate.collision_imminent is True
+
+
+def test_soft_danger_buffer_penalizes_near_zero_effective_clearance():
+    perception = _perception_state()
+    controller = GeometryFoundationController()
+    tight = controller._trajectory_candidate(
+        perception,
+        IntentContext(kind="food", target_x=100.0, target_y=0.0),
+        _candidate_geometry(heading=0.0, body=10.0, head=100.0, turn_cost=0.0),
+        (),
+    )
+    safe = controller._trajectory_candidate(
+        perception,
+        IntentContext(kind="food", target_x=100.0, target_y=0.0),
+        _candidate_geometry(heading=math.pi / 2, body=100.0, head=100.0, turn_cost=math.pi / 2),
+        (),
+    )
+
+    assert tight.effective_body_clearance == pytest.approx(10.0)
+    assert tight.clearance_pressure_level == "danger"
+    assert tight.total_score < safe.total_score
 
 
 def test_shadow_target_no_longer_owns_heading():

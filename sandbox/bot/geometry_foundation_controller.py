@@ -43,6 +43,15 @@ class TrajectoryCandidate:
     current_boundary_clearance: float | None = None
     current_total_clearance: float | None = None
     current_clearance_included: bool = False
+    effective_body_clearance: float | None = None
+    effective_head_clearance: float | None = None
+    effective_boundary_clearance: float | None = None
+    effective_total_clearance: float | None = None
+    clearance_model_delta: float | None = None
+    legacy_body_clearance_used: bool = False
+    legacy_head_clearance_used: bool = False
+    effective_clearance_source: str | None = None
+    clearance_pressure_level: str = "safe"
 
 
 @dataclass(frozen=True)
@@ -89,6 +98,8 @@ class GeometryFoundationController:
     BODY_DANGER_CLEARANCE = 30.0
     HEAD_DANGER_CLEARANCE = 50.0
     TOTAL_DANGER_CLEARANCE = 30.0
+    BODY_CAUTION_CLEARANCE = 60.0
+    HEAD_CAUTION_CLEARANCE = 80.0
 
     W_TOTAL_CLEARANCE = 1200.0
     W_BODY_CLEARANCE = 800.0
@@ -258,6 +269,7 @@ class GeometryFoundationController:
         invariant: SafetyInvariantResult,
         *,
         legacy_telemetry: dict[str, object] | None = None,
+        observed_movement_heading: float | None = None,
     ) -> dict[str, object]:
         selected = decision.selected_candidate
         legacy_telemetry = legacy_telemetry or {}
@@ -293,10 +305,30 @@ class GeometryFoundationController:
             "geometry_foundation_current_boundary_clearance": selected.current_boundary_clearance,
             "geometry_foundation_current_total_clearance": selected.current_total_clearance,
             "geometry_foundation_current_clearance_included": selected.current_clearance_included,
+            "geometry_foundation_effective_body_clearance": selected.effective_body_clearance,
+            "geometry_foundation_effective_head_clearance": selected.effective_head_clearance,
+            "geometry_foundation_effective_boundary_clearance": selected.effective_boundary_clearance,
+            "geometry_foundation_effective_total_clearance": selected.effective_total_clearance,
+            "geometry_foundation_clearance_model_delta": selected.clearance_model_delta,
+            "geometry_foundation_legacy_body_clearance_used": selected.legacy_body_clearance_used,
+            "geometry_foundation_legacy_head_clearance_used": selected.legacy_head_clearance_used,
+            "geometry_foundation_effective_clearance_source": selected.effective_clearance_source,
+            "geometry_foundation_clearance_pressure_level": selected.clearance_pressure_level,
             "geometry_foundation_no_safe_candidate": decision.no_safe_candidate,
             "geometry_foundation_emergency_selection_reason": decision.emergency_selection_reason,
-            "geometry_foundation_selected_vs_observed_heading_error": None,
-            "geometry_foundation_selected_heading_reachable": None,
+            "geometry_foundation_observed_movement_heading": observed_movement_heading,
+            "geometry_foundation_selected_vs_observed_heading_error": self._heading_error(
+                decision.heading,
+                observed_movement_heading,
+            ),
+            "geometry_foundation_selected_heading_reachable": self._selected_heading_reachable(
+                decision.heading,
+                observed_movement_heading,
+            ),
+            "geometry_foundation_turn_lag_pressure": self._turn_lag_pressure(
+                decision.heading,
+                observed_movement_heading,
+            ),
             "geometry_foundation_top_candidates": [
                 self.compact_candidate(candidate)
                 for candidate in decision.top_candidates
@@ -329,6 +361,15 @@ class GeometryFoundationController:
             "current_boundary_clearance": candidate.current_boundary_clearance,
             "current_total_clearance": candidate.current_total_clearance,
             "current_clearance_included": candidate.current_clearance_included,
+            "effective_body_clearance": candidate.effective_body_clearance,
+            "effective_head_clearance": candidate.effective_head_clearance,
+            "effective_boundary_clearance": candidate.effective_boundary_clearance,
+            "effective_total_clearance": candidate.effective_total_clearance,
+            "clearance_model_delta": candidate.clearance_model_delta,
+            "legacy_body_clearance_used": candidate.legacy_body_clearance_used,
+            "legacy_head_clearance_used": candidate.legacy_head_clearance_used,
+            "effective_clearance_source": candidate.effective_clearance_source,
+            "clearance_pressure_level": candidate.clearance_pressure_level,
             "survival_score": candidate.survival_score,
             "intent_score": candidate.intent_score,
             "turn_cost_score": candidate.turn_cost_score,
@@ -347,8 +388,19 @@ class GeometryFoundationController:
         min_body = candidate.swept_min_body_clearance
         min_head = candidate.swept_min_head_clearance
         min_boundary = candidate.swept_min_boundary_clearance
+        effective = self._effective_clearance(perception_state, candidate)
+        min_total = effective["total"]
+        min_body = effective["body"]
+        min_head = effective["head"]
+        min_boundary = effective["boundary"]
+        collision_imminent = (
+            candidate.swept_collision_imminent
+            or self._less_than(min_body, 0.0)
+            or self._less_than(min_head, 0.0)
+            or self._less_than(min_total, 0.0)
+        )
         trend = candidate.swept_clearance_trend
-        rejection_reason = self._rejection_reason(perception_state, candidate)
+        rejection_reason = self._rejection_reason(perception_state, candidate, effective, collision_imminent)
         survival_score = (
             self._normalized_clearance(min_total) * self.W_TOTAL_CLEARANCE
             + self._normalized_clearance(min_body) * self.W_BODY_CLEARANCE
@@ -357,7 +409,7 @@ class GeometryFoundationController:
             + self._normalized_clearance(trend) * self.W_CLEARANCE_TREND
         )
         survival_score -= self._danger_buffer_penalty(min_body, min_head, min_total)
-        if candidate.swept_collision_imminent:
+        if collision_imminent:
             survival_score -= self.COLLISION_PENALTY
         if self._less_than(min_total, -perception_state.my_radius):
             survival_score -= self.DEEP_NEGATIVE_PENALTY
@@ -379,7 +431,7 @@ class GeometryFoundationController:
             min_boundary_clearance=min_boundary,
             min_total_clearance=min_total,
             clearance_trend=trend,
-            collision_imminent=candidate.swept_collision_imminent,
+            collision_imminent=collision_imminent,
             survival_score=survival_score,
             intent_score=intent_score,
             turn_cost_score=turn_cost_score,
@@ -391,6 +443,15 @@ class GeometryFoundationController:
             current_boundary_clearance=candidate.current_boundary_clearance,
             current_total_clearance=candidate.current_total_clearance,
             current_clearance_included=candidate.current_clearance_included,
+            effective_body_clearance=min_body,
+            effective_head_clearance=min_head,
+            effective_boundary_clearance=min_boundary,
+            effective_total_clearance=min_total,
+            clearance_model_delta=effective["delta"],
+            legacy_body_clearance_used=bool(effective["legacy_body_used"]),
+            legacy_head_clearance_used=bool(effective["legacy_head_used"]),
+            effective_clearance_source=effective["source"],
+            clearance_pressure_level=self._clearance_pressure_level(min_body, min_head),
         )
 
     def _intent_score(self, perception_state, intent: IntentContext, candidate: CandidateGeometry) -> float:
@@ -414,12 +475,22 @@ class GeometryFoundationController:
             return alignment * self.W_INTENT
         return 0.0
 
-    def _rejection_reason(self, perception_state, candidate: CandidateGeometry) -> str | None:
-        if candidate.swept_collision_imminent:
+    def _rejection_reason(
+        self,
+        perception_state,
+        candidate: CandidateGeometry,
+        effective: dict[str, object],
+        collision_imminent: bool,
+    ) -> str | None:
+        body_clearance = effective["body"]
+        head_clearance = effective["head"]
+        total_clearance = effective["total"]
+        boundary_clearance = effective["boundary"]
+        if collision_imminent:
             return "collision_imminent"
-        if self._less_than(candidate.swept_min_total_clearance, -perception_state.my_radius):
-            return "deep_negative_swept_clearance"
-        if self._less_than(candidate.swept_min_boundary_clearance, 0.0):
+        if self._less_than(total_clearance, -perception_state.my_radius):
+            return "deep_negative_effective_clearance"
+        if self._less_than(boundary_clearance, 0.0):
             return "boundary_suicide"
         return None
 
@@ -518,11 +589,130 @@ class GeometryFoundationController:
             diagnostic_score=0.0,
             total_score=0.0,
             rejection_reason=None,
+            effective_boundary_clearance=perception_state.boundary_distance,
+            effective_total_clearance=perception_state.boundary_distance,
         )
+
+    @classmethod
+    def _effective_clearance(cls, perception_state, candidate: CandidateGeometry) -> dict[str, object]:
+        legacy_body = cls._nearest_body_clearance(perception_state)
+        legacy_head = cls._nearest_head_clearance(perception_state)
+        body_values = {
+            "legacy_body": legacy_body,
+            "current_scale_body": candidate.current_body_clearance,
+            "swept_body": candidate.swept_min_body_clearance,
+        }
+        head_values = {
+            "legacy_head": legacy_head,
+            "current_scale_head": candidate.current_head_clearance,
+            "swept_head": candidate.swept_min_head_clearance,
+        }
+        boundary_values = {
+            "current_boundary": candidate.current_boundary_clearance,
+            "swept_boundary": candidate.swept_min_boundary_clearance,
+        }
+        body_source, body = cls._strictest_source(body_values)
+        head_source, head = cls._strictest_source(head_values)
+        boundary_source, boundary = cls._strictest_source(boundary_values)
+        total_source, total = cls._strictest_source({
+            "effective_body": body,
+            "effective_head": head,
+            "effective_boundary": boundary,
+        })
+        swept_total = candidate.swept_min_total_clearance
+        delta = (
+            total - swept_total
+            if isinstance(total, (int, float)) and isinstance(swept_total, (int, float))
+            else None
+        )
+        source = total_source
+        if total_source == "effective_body":
+            source = body_source
+        elif total_source == "effective_head":
+            source = head_source
+        elif total_source == "effective_boundary":
+            source = boundary_source
+        return {
+            "body": body,
+            "head": head,
+            "boundary": boundary,
+            "total": total,
+            "delta": delta,
+            "legacy_body_used": body_source == "legacy_body",
+            "legacy_head_used": head_source == "legacy_head",
+            "source": source,
+        }
+
+    @staticmethod
+    def _strictest_source(values: dict[str, float | None]) -> tuple[str | None, float | None]:
+        finite = [
+            (source, float(value))
+            for source, value in values.items()
+            if isinstance(value, (int, float)) and math.isfinite(float(value))
+        ]
+        if not finite:
+            return None, None
+        return min(finite, key=lambda item: item[1])
+
+    @classmethod
+    def _clearance_pressure_level(
+        cls,
+        body_clearance: float | None,
+        head_clearance: float | None,
+    ) -> str:
+        if cls._less_than(body_clearance, 0.0) or cls._less_than(head_clearance, 0.0):
+            return "collision"
+        if cls._less_or_equal(body_clearance, cls.BODY_DANGER_CLEARANCE) or cls._less_or_equal(
+            head_clearance,
+            cls.HEAD_DANGER_CLEARANCE,
+        ):
+            return "danger"
+        if cls._less_or_equal(body_clearance, cls.BODY_CAUTION_CLEARANCE) or cls._less_or_equal(
+            head_clearance,
+            cls.HEAD_CAUTION_CLEARANCE,
+        ):
+            return "caution"
+        return "safe"
 
     @staticmethod
     def _less_than(value: float | None, threshold: float) -> bool:
         return isinstance(value, (int, float)) and value < threshold
+
+    @staticmethod
+    def _less_or_equal(value: float | None, threshold: float) -> bool:
+        return isinstance(value, (int, float)) and value <= threshold
+
+    @staticmethod
+    def _heading_error(selected_heading: float, observed_heading: float | None) -> float | None:
+        if not isinstance(observed_heading, (int, float)):
+            return None
+        return abs(LiveGeometryAnalyzer.normalize_angle(selected_heading - float(observed_heading)))
+
+    @classmethod
+    def _selected_heading_reachable(
+        cls,
+        selected_heading: float,
+        observed_heading: float | None,
+    ) -> bool | None:
+        error = cls._heading_error(selected_heading, observed_heading)
+        if error is None:
+            return None
+        return error <= LiveGeometryAnalyzer.MAX_TURN_RADIANS_PER_SAMPLE * 2.0
+
+    @classmethod
+    def _turn_lag_pressure(
+        cls,
+        selected_heading: float,
+        observed_heading: float | None,
+    ) -> str | None:
+        error = cls._heading_error(selected_heading, observed_heading)
+        if error is None:
+            return None
+        if error >= math.pi / 2:
+            return "danger"
+        if error >= math.pi / 4:
+            return "caution"
+        return "safe"
 
     @staticmethod
     def _finite_or_default(value: float | None, default: float) -> float:

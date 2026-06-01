@@ -115,6 +115,15 @@ HEAD_DANGER_CLEARANCE = 50.0
 TOTAL_DANGER_CLEARANCE = 30.0
 ```
 
+The active geometry foundation layer then computes effective clearance from the
+strictest trusted source: legacy/current nearest body or head clearance,
+current scale/capsule clearance, swept projected clearance, and current/swept
+boundary clearance. Effective clearance is what drives active scoring,
+collision rejection, and no-safe-candidate ordering, so legacy/current
+clearance can override optimistic capsule geometry. Pressure telemetry uses
+body caution/danger/collision thresholds of 60/30/0 units and head thresholds
+of 80/50/0 units. Boost policy is unchanged.
+
 ## Telemetry Fields
 
 Controller comparison:
@@ -211,10 +220,21 @@ geometry_foundation_current_head_clearance
 geometry_foundation_current_boundary_clearance
 geometry_foundation_current_total_clearance
 geometry_foundation_current_clearance_included
+geometry_foundation_effective_body_clearance
+geometry_foundation_effective_head_clearance
+geometry_foundation_effective_boundary_clearance
+geometry_foundation_effective_total_clearance
+geometry_foundation_clearance_model_delta
+geometry_foundation_legacy_body_clearance_used
+geometry_foundation_legacy_head_clearance_used
+geometry_foundation_effective_clearance_source
+geometry_foundation_clearance_pressure_level
 geometry_foundation_no_safe_candidate
 geometry_foundation_emergency_selection_reason
+geometry_foundation_observed_movement_heading
 geometry_foundation_selected_vs_observed_heading_error
 geometry_foundation_selected_heading_reachable
+geometry_foundation_turn_lag_pressure
 geometry_foundation_top_candidates
 geometry_foundation_rejected_count
 geometry_foundation_post_invariant_heading
@@ -264,6 +284,11 @@ controller does not fall back to legacy authority. It marks
 candidate by highest total clearance, best clearance trend, highest body
 clearance, highest head clearance, then lowest turn cost. Boost policy is still
 unchanged and remains governed by the existing boost-safety check.
+
+Those emergency ordering clearances are effective clearances. If
+`BotController` has a previous frame position, it records observed movement
+heading and selected-vs-observed heading error; otherwise those fields remain
+`None` for offline movement-heading analysis.
 
 ## Non-Goals
 

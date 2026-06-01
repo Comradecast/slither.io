@@ -315,10 +315,21 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
             "geometry_foundation_current_boundary_clearance": 1510.0,
             "geometry_foundation_current_total_clearance": 44.0,
             "geometry_foundation_current_clearance_included": True,
+            "geometry_foundation_effective_body_clearance": 40.0,
+            "geometry_foundation_effective_head_clearance": 60.0,
+            "geometry_foundation_effective_boundary_clearance": 1500.0,
+            "geometry_foundation_effective_total_clearance": 40.0,
+            "geometry_foundation_clearance_model_delta": -2.0,
+            "geometry_foundation_legacy_body_clearance_used": True,
+            "geometry_foundation_legacy_head_clearance_used": False,
+            "geometry_foundation_effective_clearance_source": "legacy_body",
+            "geometry_foundation_clearance_pressure_level": "caution",
             "geometry_foundation_no_safe_candidate": False,
             "geometry_foundation_emergency_selection_reason": None,
+            "geometry_foundation_observed_movement_heading": 1.0,
             "geometry_foundation_selected_vs_observed_heading_error": None,
             "geometry_foundation_selected_heading_reachable": None,
+            "geometry_foundation_turn_lag_pressure": None,
             "geometry_foundation_rejected_count": 1,
             "geometry_foundation_post_invariant_heading": 1.25,
             "geometry_foundation_invariant_overridden": False,
@@ -346,6 +357,15 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
                     "current_boundary_clearance": 1510.0,
                     "current_total_clearance": 44.0,
                     "current_clearance_included": True,
+                    "effective_body_clearance": 40.0,
+                    "effective_head_clearance": 60.0,
+                    "effective_boundary_clearance": 1500.0,
+                    "effective_total_clearance": 40.0,
+                    "clearance_model_delta": -2.0,
+                    "legacy_body_clearance_used": True,
+                    "legacy_head_clearance_used": False,
+                    "effective_clearance_source": "legacy_body",
+                    "clearance_pressure_level": "caution",
                     "survival_score": 820.0,
                     "intent_score": 40.0,
                     "turn_cost_score": -10.0,
@@ -496,9 +516,19 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["geometry_foundation_current_head_clearance"] == 66.0
     assert record["geometry_foundation_current_total_clearance"] == 44.0
     assert record["geometry_foundation_current_clearance_included"] is True
+    assert record["geometry_foundation_effective_body_clearance"] == 40.0
+    assert record["geometry_foundation_effective_head_clearance"] == 60.0
+    assert record["geometry_foundation_effective_total_clearance"] == 40.0
+    assert record["geometry_foundation_clearance_model_delta"] == -2.0
+    assert record["geometry_foundation_legacy_body_clearance_used"] is True
+    assert record["geometry_foundation_legacy_head_clearance_used"] is False
+    assert record["geometry_foundation_effective_clearance_source"] == "legacy_body"
+    assert record["geometry_foundation_clearance_pressure_level"] == "caution"
     assert record["geometry_foundation_no_safe_candidate"] is False
+    assert record["geometry_foundation_observed_movement_heading"] == 1.0
     assert record["geometry_foundation_selected_vs_observed_heading_error"] is None
     assert record["geometry_foundation_selected_heading_reachable"] is None
+    assert record["geometry_foundation_turn_lag_pressure"] is None
     assert record["geometry_foundation_rejected_count"] == 1
     assert record["geometry_foundation_post_invariant_heading"] == 1.25
     assert record["geometry_foundation_invariant_overridden"] is False
@@ -512,6 +542,8 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["geometry_foundation_top_candidates"][0]["min_total_clearance"] == 42.0
     assert record["geometry_foundation_top_candidates"][0]["current_total_clearance"] == 44.0
     assert record["geometry_foundation_top_candidates"][0]["current_clearance_included"] is True
+    assert record["geometry_foundation_top_candidates"][0]["effective_total_clearance"] == 40.0
+    assert record["geometry_foundation_top_candidates"][0]["effective_clearance_source"] == "legacy_body"
     assert record["requested_heading_risk"] == 1.5
     assert record["final_heading_risk"] == 0.25
     assert record["fallback_materially_safer"] is False
