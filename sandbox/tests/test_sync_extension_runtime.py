@@ -30,6 +30,21 @@ def test_sync_extension_runtime_copies_repo_runtime(tmp_path):
     assert "inferredSessionEventType = 'start_screen'" in synced
     assert "recording_protocol_version: ZEUS_RECORDING_PROTOCOL_VERSION" in synced
     assert "sendControlState('manual_recording_toggle')" in synced
+    assert "function snakeRenderDiagnostics(snake)" in synced
+    assert "finiteNumberOrNull(snake.fx)" in synced
+    assert "finiteNumberOrNull(snake.fy)" in synced
+    assert "render_x: renderX" in synced
+    assert "render_y: renderY" in synced
+    assert "ehang: ehang" in synced
+    assert "wehang: wehang" in synced
+    assert "ssp: ssp" in synced
+    assert "fsp: fsp" in synced
+    assert "msp: msp" in synced
+    assert "tsp: tsp" in synced
+    assert "scang: scang" in synced
+    assert "spang: spang" in synced
+    assert "browser_view_xx: viewX" in synced
+    assert "browser_view_yy: viewY" in synced
 
 
 def test_sync_extension_runtime_requires_manifest(tmp_path):

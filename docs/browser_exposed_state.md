@@ -74,6 +74,9 @@ The fields in this section are the current bridge contract, not necessarily the 
 | `game_login_fr`, `game_login_iv`, `game_lb_fr` | Current | Raw login/death fade state values used to diagnose transition timing. |
 | `game_socket_ready_state` | Current | Raw game websocket `readyState` when available. |
 | `slither_dead_amt`, `slither_alive_amt` | Current | Raw player snake death/alive animation amounts when available. |
+| `browser_gsc`, `browser_view_xx`, `browser_view_yy` | Current | Camera/render diagnostics normalized by `inject.js`; telemetry-only. |
+| `browser_view_render_available` | Current | Boolean stating whether camera scale and view center were numeric enough to derive render diagnostics. |
+| `browser_visible_min_x`, `browser_visible_max_x`, `browser_visible_min_y`, `browser_visible_max_y` | Current | Approximate visible world bounds derived from view center, browser viewport, and render scale when available; telemetry-only. |
 | `recording_protocol_version` | Current | Top-level recording/session diagnostics protocol version, mirrored from `client_runtime`. |
 | `control` | Current | Bot enabled, recording enabled, and behavior mode. |
 | `session_event` | Optional current | Used for death events during recording. |
@@ -86,9 +89,20 @@ Current fields emitted by `inject.js`:
 | --- | --- |
 | `id` | Browser snake id. |
 | `x`, `y` | Raw Slither world position. |
+| `render_x`, `render_y` | Telemetry-only rendered/interpolated position, derived as logic `x/y` plus numeric `fx/fy`; `null` when offsets are unavailable. |
+| `render_offset_x`, `render_offset_y`, `render_offset_distance` | Telemetry-only difference between rendered and logic position. |
+| `fx`, `fy` | Raw numeric interpolation offsets when available; otherwise `null`. |
 | `angle` | Current heading from `window.slither.ang`. |
 | `wang` | Wanted heading from `window.slither.wang`. |
+| `ehang`, `wehang` | Visual/render heading diagnostics when available; telemetry-only. |
+| `angle_to_ehang_delta`, `wang_to_wehang_delta` | Wrapped angle deltas comparing logic headings to visual/render headings. |
+| `ehang_available`, `wehang_available` | Booleans stating whether visual/render heading values were numeric. |
 | `speed` | Current browser speed from `window.slither.sp`. |
+| `ssp`, `fsp`, `msp`, `tsp` | Speed-band diagnostics exposed by the page when numeric; telemetry-only. |
+| `boost_ratio_sp_to_fsp`, `boost_ratio_tsp_to_fsp` | Telemetry-only ratios, computed as `speed / fsp` and `tsp / fsp` when denominators are numeric and positive. |
+| `speed_band_available` | True when `fsp` and either `msp` or `ssp` are numeric. |
+| `scang`, `spang` | Turn-physics scale diagnostics when numeric; telemetry-only. |
+| `turn_physics_available`, `turn_physics_scale_product` | True/product when both `scang` and `spang` are numeric. |
 | `sc` | Raw browser snake scale, when numeric. |
 | `sct` | Raw browser body/segment count, when numeric. |
 | `fam` | Raw browser fractional body progress, when numeric. |
@@ -109,9 +123,14 @@ Current enemy snake fields emitted by `inject.js`:
 | --- | --- |
 | `id` | Enemy snake id. |
 | `x`, `y` | Raw enemy head position. |
+| `render_x`, `render_y`, `render_offset_x`, `render_offset_y`, `render_offset_distance` | Enemy rendered/interpolated position diagnostics, derived the same way as player fields; telemetry-only. |
+| `fx`, `fy` | Enemy interpolation offsets when numeric; otherwise `null`. |
 | `angle` | Current enemy heading. |
 | `wang` | Enemy wanted heading. |
+| `ehang`, `wehang`, `angle_to_ehang_delta`, `wang_to_wehang_delta`, `ehang_available`, `wehang_available` | Enemy visual/render heading diagnostics; enemy-intent prediction still uses existing `ang`/`wang` inputs. |
 | `speed` | Enemy speed. |
+| `ssp`, `fsp`, `msp`, `tsp`, `boost_ratio_sp_to_fsp`, `boost_ratio_tsp_to_fsp`, `speed_band_available` | Enemy speed-band diagnostics; telemetry-only. |
+| `scang`, `spang`, `turn_physics_available`, `turn_physics_scale_product` | Enemy turn-physics diagnostics; telemetry-only. |
 | `sc` | Raw browser snake scale, when numeric. |
 | `sct` | Raw browser body/segment count, when numeric. |
 | `fam` | Raw browser fractional body progress, when numeric. |
@@ -215,6 +234,28 @@ structures so failed live runs can show whether the browser reported a live
 snake, reported an explicit terminal state, entered the game death transition,
 returned to the start screen while snake globals looked stale, omitted liveness,
 or disconnected before a terminal packet arrived.
+
+`dead_mtm` remains a session/recording transition diagnostic only. Values
+`>= 0` indicate the live page has entered a death transition, but this marker is
+not a geometry, heading, boost, or strategy input.
+
+Compact JSONL also preserves scalar render/turn/speed diagnostics for the
+player as `browser_self_*` fields, plus enemy aggregate summaries such as
+render-diagnostics count, render-available count, max/average render offset,
+turn-physics availability and products, speed-band availability and boost
+ratios, and visual-heading deltas. Full per-enemy diagnostic fields remain in
+the raw frame data stored by bridge telemetry/session records; compact JSONL is
+kept to scalar summaries.
+
+The new render and turn fields are observability only. `render_x/render_y` are
+derived from logic position plus interpolation offsets (`x + fx`, `y + fy`) and
+are `null` when either offset is unavailable. `ehang/wehang` are visual/render
+heading diagnostics, `ssp/fsp/msp/tsp` are speed-band diagnostics, and
+`scang/spang` are turn-physics diagnostics. None of these fields currently
+alter bot control, heading selection, geometry scoring, enemy-intent
+prediction, pressure buckets, or boost policy. Future work may compare logic
+geometry against render geometry before promoting any field into controller
+behavior.
 
 Geometry danger telemetry does not itself stop recordings. Fields such as
 collision-imminent, no-safe-candidate, negative clearance, or collision pressure

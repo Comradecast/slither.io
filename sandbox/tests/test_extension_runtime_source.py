@@ -137,8 +137,53 @@ def test_runtime_packets_include_explicit_session_facts():
     source = _source()
 
     assert "Object.assign({\n                client_runtime: clientRuntimeMetadata()" in source
-    assert "}, browserSessionFacts(null));" in source
+    assert "}, browserSessionFacts(null), browserRenderFacts());" in source
     assert "Object.assign({\n                    client_runtime: clientRuntimeMetadata()" in source
     assert "}, deathFacts)))" in source
     assert "let state = Object.assign({" in source
-    assert "}, browserSessionFacts(null));" in source
+    assert "}, browserSessionFacts(null), browserRenderFacts());" in source
+
+
+def test_runtime_source_extracts_render_speed_turn_and_view_diagnostics():
+    source = _source()
+
+    assert "function snakeRenderDiagnostics(snake)" in source
+    assert "finiteNumberOrNull(snake.fx)" in source
+    assert "finiteNumberOrNull(snake.fy)" in source
+    assert "render_x: renderX" in source
+    assert "render_y: renderY" in source
+    assert "render_offset_distance: renderOffsetDistance" in source
+    assert "ehang: ehang" in source
+    assert "wehang: wehang" in source
+    assert "ssp: ssp" in source
+    assert "fsp: fsp" in source
+    assert "msp: msp" in source
+    assert "tsp: tsp" in source
+    assert "scang: scang" in source
+    assert "spang: spang" in source
+    assert "boost_ratio_sp_to_fsp" in source
+    assert "boost_ratio_tsp_to_fsp" in source
+    assert "speed_band_available" in source
+    assert "turn_physics_scale_product" in source
+    assert "angle_to_ehang_delta" in source
+    assert "wang_to_wehang_delta" in source
+    assert "function wrappedAngleDelta(fromAngle, toAngle)" in source
+    assert "browser_gsc: gsc" in source
+    assert "browser_view_xx: viewX" in source
+    assert "browser_view_yy: viewY" in source
+    assert "browser_view_render_available: boundsAvailable" in source
+    assert "browser_visible_min_x" in source
+    assert "return null;" in source
+
+
+def test_runtime_packets_still_include_liveness_death_fields():
+    source = _source()
+
+    assert "game_dead_mtm: finiteNumberOrNull(window.dead_mtm)" in source
+    assert "game_dead_mtm_active: typeof window.dead_mtm === 'number' ? window.dead_mtm >= 0 : null" in source
+    assert "playing: typeof window.playing === 'boolean'" in source
+    assert "alive: alive" in source
+    assert "dead: player ? player.dead === true : null" in source
+    assert "my_snake_present: !!player" in source
+    assert "session_event_type: inferredSessionEventType === undefined ? null : inferredSessionEventType" in source
+    assert "recording_protocol_version: ZEUS_RECORDING_PROTOCOL_VERSION" in source

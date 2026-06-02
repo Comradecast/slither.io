@@ -548,6 +548,108 @@ def _bool_or_none(value: object) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
+def _finite_or_none_from_mapping(value: object, key: str) -> float | None:
+    if not isinstance(value, dict):
+        return None
+    return finite_number_or_none(value.get(key))
+
+
+def _avg(values: list[float]) -> float | None:
+    return sum(values) / len(values) if values else None
+
+
+def _max_abs(values: list[float]) -> float | None:
+    return max((abs(value) for value in values), default=None)
+
+
+def browser_render_diagnostics(data: dict[str, object]) -> dict[str, object]:
+    my_snake = data.get("my_snake") if isinstance(data.get("my_snake"), dict) else {}
+    return {
+        "browser_self_render_x": _finite_or_none_from_mapping(my_snake, "render_x"),
+        "browser_self_render_y": _finite_or_none_from_mapping(my_snake, "render_y"),
+        "browser_self_render_offset_x": _finite_or_none_from_mapping(my_snake, "render_offset_x"),
+        "browser_self_render_offset_y": _finite_or_none_from_mapping(my_snake, "render_offset_y"),
+        "browser_self_render_offset_distance": _finite_or_none_from_mapping(my_snake, "render_offset_distance"),
+        "browser_self_fx": _finite_or_none_from_mapping(my_snake, "fx"),
+        "browser_self_fy": _finite_or_none_from_mapping(my_snake, "fy"),
+        "browser_self_ehang": _finite_or_none_from_mapping(my_snake, "ehang"),
+        "browser_self_wehang": _finite_or_none_from_mapping(my_snake, "wehang"),
+        "browser_self_angle_to_ehang_delta": _finite_or_none_from_mapping(my_snake, "angle_to_ehang_delta"),
+        "browser_self_wang_to_wehang_delta": _finite_or_none_from_mapping(my_snake, "wang_to_wehang_delta"),
+        "browser_self_ssp": _finite_or_none_from_mapping(my_snake, "ssp"),
+        "browser_self_fsp": _finite_or_none_from_mapping(my_snake, "fsp"),
+        "browser_self_msp": _finite_or_none_from_mapping(my_snake, "msp"),
+        "browser_self_tsp": _finite_or_none_from_mapping(my_snake, "tsp"),
+        "browser_self_boost_ratio_sp_to_fsp": _finite_or_none_from_mapping(my_snake, "boost_ratio_sp_to_fsp"),
+        "browser_self_boost_ratio_tsp_to_fsp": _finite_or_none_from_mapping(my_snake, "boost_ratio_tsp_to_fsp"),
+        "browser_self_speed_band_available": _bool_or_none(my_snake.get("speed_band_available")) if isinstance(my_snake, dict) else None,
+        "browser_self_scang": _finite_or_none_from_mapping(my_snake, "scang"),
+        "browser_self_spang": _finite_or_none_from_mapping(my_snake, "spang"),
+        "browser_self_turn_physics_available": _bool_or_none(my_snake.get("turn_physics_available")) if isinstance(my_snake, dict) else None,
+        "browser_self_turn_physics_scale_product": _finite_or_none_from_mapping(my_snake, "turn_physics_scale_product"),
+        "browser_gsc": finite_number_or_none(data.get("browser_gsc")),
+        "browser_view_xx": finite_number_or_none(data.get("browser_view_xx")),
+        "browser_view_yy": finite_number_or_none(data.get("browser_view_yy")),
+        "browser_view_render_available": _bool_or_none(data.get("browser_view_render_available")),
+        "browser_visible_min_x": finite_number_or_none(data.get("browser_visible_min_x")),
+        "browser_visible_max_x": finite_number_or_none(data.get("browser_visible_max_x")),
+        "browser_visible_min_y": finite_number_or_none(data.get("browser_visible_min_y")),
+        "browser_visible_max_y": finite_number_or_none(data.get("browser_visible_max_y")),
+    }
+
+
+def browser_enemy_render_diagnostics(snakes: object) -> dict[str, object]:
+    snake_dicts = [snake for snake in snakes if isinstance(snake, dict)] if isinstance(snakes, list) else []
+    render_offsets = [
+        offset
+        for snake in snake_dicts
+        if (offset := finite_number_or_none(snake.get("render_offset_distance"))) is not None
+    ]
+    turn_products = [
+        product
+        for snake in snake_dicts
+        if (product := finite_number_or_none(snake.get("turn_physics_scale_product"))) is not None
+    ]
+    speed_ratios = [
+        ratio
+        for snake in snake_dicts
+        if (ratio := finite_number_or_none(snake.get("boost_ratio_sp_to_fsp"))) is not None
+    ]
+    angle_deltas = [
+        delta
+        for snake in snake_dicts
+        if (delta := finite_number_or_none(snake.get("angle_to_ehang_delta"))) is not None
+    ]
+    wang_deltas = [
+        delta
+        for snake in snake_dicts
+        if (delta := finite_number_or_none(snake.get("wang_to_wehang_delta"))) is not None
+    ]
+    return {
+        "browser_enemy_render_diagnostics_count": len(snake_dicts),
+        "browser_enemy_render_available_count": len(render_offsets),
+        "browser_enemy_max_render_offset_distance": max(render_offsets, default=None),
+        "browser_enemy_avg_render_offset_distance": _avg(render_offsets),
+        "browser_enemy_turn_physics_available_count": sum(
+            1 for snake in snake_dicts if snake.get("turn_physics_available") is True
+        ),
+        "browser_enemy_max_turn_physics_scale_product": max(turn_products, default=None),
+        "browser_enemy_avg_turn_physics_scale_product": _avg(turn_products),
+        "browser_enemy_speed_band_available_count": sum(
+            1 for snake in snake_dicts if snake.get("speed_band_available") is True
+        ),
+        "browser_enemy_max_boost_ratio_sp_to_fsp": max(speed_ratios, default=None),
+        "browser_enemy_avg_boost_ratio_sp_to_fsp": _avg(speed_ratios),
+        "browser_enemy_render_heading_available_count": sum(
+            1 for snake in snake_dicts if snake.get("ehang_available") is True or snake.get("wehang_available") is True
+        ),
+        "browser_enemy_max_angle_to_ehang_delta": _max_abs(angle_deltas),
+        "browser_enemy_avg_angle_to_ehang_delta": _avg([abs(delta) for delta in angle_deltas]),
+        "browser_enemy_max_wang_to_wehang_delta": _max_abs(wang_deltas),
+        "browser_enemy_avg_wang_to_wehang_delta": _avg([abs(delta) for delta in wang_deltas]),
+    }
+
+
 def browser_liveness_diagnostics(data: dict[str, object]) -> dict[str, object]:
     snake_data = data.get("my_snake") if isinstance(data.get("my_snake"), dict) else None
     session_event = data.get("session_event") if isinstance(data.get("session_event"), dict) else None
@@ -844,6 +946,8 @@ def _build_compact_record(
         "raw_snake_count": len(snakes),
         "action": action,
     }
+    compact.update(browser_render_diagnostics(raw_data))
+    compact.update(browser_enemy_render_diagnostics(snakes))
     if event is not None:
         compact["event"] = event
     return compact

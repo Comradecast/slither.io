@@ -61,6 +61,85 @@
         return Number.isFinite(value) ? value : null;
     }
 
+    function wrappedAngleDelta(fromAngle, toAngle) {
+        if (!Number.isFinite(fromAngle) || !Number.isFinite(toAngle)) return null;
+        let delta = (toAngle - fromAngle + Math.PI) % (Math.PI * 2);
+        if (delta < 0) delta += Math.PI * 2;
+        return delta - Math.PI;
+    }
+
+    function snakeRenderDiagnostics(snake) {
+        const logicX = snake ? finiteNumberOrNull(snake.xx) : null;
+        const logicY = snake ? finiteNumberOrNull(snake.yy) : null;
+        const fx = snake ? finiteNumberOrNull(snake.fx) : null;
+        const fy = snake ? finiteNumberOrNull(snake.fy) : null;
+        const renderX = logicX !== null && fx !== null ? logicX + fx : null;
+        const renderY = logicY !== null && fy !== null ? logicY + fy : null;
+        const renderOffsetX = renderX !== null && logicX !== null ? renderX - logicX : null;
+        const renderOffsetY = renderY !== null && logicY !== null ? renderY - logicY : null;
+        const renderOffsetDistance = renderOffsetX !== null && renderOffsetY !== null
+            ? Math.sqrt(renderOffsetX * renderOffsetX + renderOffsetY * renderOffsetY)
+            : null;
+        const speed = snake ? finiteNumberOrNull(snake.sp) : null;
+        const ssp = snake ? finiteNumberOrNull(snake.ssp) : null;
+        const fsp = snake ? finiteNumberOrNull(snake.fsp) : null;
+        const msp = snake ? finiteNumberOrNull(snake.msp) : null;
+        const tsp = snake ? finiteNumberOrNull(snake.tsp) : null;
+        const scang = snake ? finiteNumberOrNull(snake.scang) : null;
+        const spang = snake ? finiteNumberOrNull(snake.spang) : null;
+        const angle = snake ? finiteNumberOrNull(snake.ang) : null;
+        const wang = snake ? finiteNumberOrNull(snake.wang) : null;
+        const ehang = snake ? finiteNumberOrNull(snake.ehang) : null;
+        const wehang = snake ? finiteNumberOrNull(snake.wehang) : null;
+        return {
+            render_x: renderX,
+            render_y: renderY,
+            render_offset_x: renderOffsetX,
+            render_offset_y: renderOffsetY,
+            render_offset_distance: renderOffsetDistance,
+            fx: fx,
+            fy: fy,
+            ehang: ehang,
+            wehang: wehang,
+            ssp: ssp,
+            fsp: fsp,
+            msp: msp,
+            tsp: tsp,
+            scang: scang,
+            spang: spang,
+            boost_ratio_sp_to_fsp: speed !== null && fsp !== null && fsp > 0 ? speed / fsp : null,
+            boost_ratio_tsp_to_fsp: tsp !== null && fsp !== null && fsp > 0 ? tsp / fsp : null,
+            speed_band_available: fsp !== null && (msp !== null || ssp !== null),
+            turn_physics_available: scang !== null && spang !== null,
+            turn_physics_scale_product: scang !== null && spang !== null ? scang * spang : null,
+            angle_to_ehang_delta: wrappedAngleDelta(angle, ehang),
+            wang_to_wehang_delta: wrappedAngleDelta(wang, wehang),
+            ehang_available: ehang !== null,
+            wehang_available: wehang !== null,
+        };
+    }
+
+    function browserRenderFacts() {
+        const gsc = finiteNumberOrNull(window.true_gsc || window.gsc);
+        const viewX = finiteNumberOrNull(window.view_xx);
+        const viewY = finiteNumberOrNull(window.view_yy);
+        const csc = finiteNumberOrNull(window.csc) || 1;
+        const renderScale = gsc !== null ? gsc * csc : null;
+        const centerX = window.innerWidth / 2;
+        const centerY = window.innerHeight / 2;
+        const boundsAvailable = renderScale !== null && renderScale > 0 && viewX !== null && viewY !== null;
+        return {
+            browser_gsc: gsc,
+            browser_view_xx: viewX,
+            browser_view_yy: viewY,
+            browser_view_render_available: boundsAvailable,
+            browser_visible_min_x: boundsAvailable ? viewX - centerX / renderScale : null,
+            browser_visible_max_x: boundsAvailable ? viewX + centerX / renderScale : null,
+            browser_visible_min_y: boundsAvailable ? viewY - centerY / renderScale : null,
+            browser_visible_max_y: boundsAvailable ? viewY + centerY / renderScale : null,
+        };
+    }
+
     // ==========================================
     // 1. Unlocked Zoom (oef Hook)
     // ==========================================
@@ -907,7 +986,7 @@
 
         let state = Object.assign({
             client_runtime: clientRuntimeMetadata(),
-            my_snake: {
+            my_snake: Object.assign({
                 id: window.slither.id,
                 x: window.slither.xx,
                 y: window.slither.yy,
@@ -925,19 +1004,20 @@
                 control_heading: Math.atan2(window.ym || 0, window.xm || 0),
                 inferred_boosting: !!(window.slither.sp && window.slither.sp > 6.5),
                 mass: window.slither.sct ? window.slither.sct * 15 : 15,
+            }, snakeRenderDiagnostics(window.slither), {
                 trail: window.slither.pts ? window.slither.pts.map(p => ({x: p.xx, y: p.yy})) : []
-            },
+            }),
             snakes: [],
             foods: [],
             map_radius: window.grd || 40000,
             control: controlPayload()
-        }, browserSessionFacts(null));
+        }, browserSessionFacts(null), browserRenderFacts());
 
         if (window.slithers) {
             for (let i=0; i<window.slithers.length; i++) {
                 let s = window.slithers[i];
                 if (!s || s === window.slither) continue;
-                state.snakes.push({
+                state.snakes.push(Object.assign({
                     id: s.id,
                     x: s.xx,
                     y: s.yy,
@@ -949,8 +1029,9 @@
                     fam: finiteNumberOrNull(s.fam),
                     mass: s.sct ? s.sct * 15 : 15,
                     dead: s.dead,
+                }, snakeRenderDiagnostics(s), {
                     trail: s.pts ? s.pts.map(p => ({x: p.xx, y: p.yy})) : []
-                });
+                }));
             }
         }
 

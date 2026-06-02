@@ -492,6 +492,154 @@ def test_liveness_diagnostics_distinguish_missing_false_and_dead_true():
     assert dead_true["browser_dead"] is True
 
 
+def test_compact_record_preserves_player_render_speed_turn_and_heading_diagnostics():
+    record = _build_compact_record(
+        source="bot_control",
+        raw_data={
+            "my_snake": {
+                "id": "auto-1",
+                "x": 100.0,
+                "y": 200.0,
+                "speed": 7.5,
+                "render_x": 101.25,
+                "render_y": 198.5,
+                "render_offset_x": 1.25,
+                "render_offset_y": -1.5,
+                "render_offset_distance": 1.9525624189766635,
+                "fx": 1.25,
+                "fy": -1.5,
+                "ehang": 0.4,
+                "wehang": 0.45,
+                "angle_to_ehang_delta": 0.1,
+                "wang_to_wehang_delta": -0.05,
+                "ssp": 5.0,
+                "fsp": 6.0,
+                "msp": 8.0,
+                "tsp": 7.0,
+                "boost_ratio_sp_to_fsp": 1.25,
+                "boost_ratio_tsp_to_fsp": 1.1666666667,
+                "speed_band_available": True,
+                "scang": 0.7,
+                "spang": 0.8,
+                "turn_physics_available": True,
+                "turn_physics_scale_product": 0.56,
+            },
+            "snakes": [],
+            "foods": [],
+            "browser_gsc": 0.9,
+            "browser_view_xx": 12000.0,
+            "browser_view_yy": 13000.0,
+            "browser_view_render_available": True,
+        },
+        decision=None,
+        action=None,
+    )
+
+    assert record["browser_self_render_x"] == 101.25
+    assert record["browser_self_render_y"] == 198.5
+    assert record["browser_self_render_offset_x"] == 1.25
+    assert record["browser_self_render_offset_y"] == -1.5
+    assert record["browser_self_render_offset_distance"] == 1.9525624189766635
+    assert record["browser_self_fx"] == 1.25
+    assert record["browser_self_fy"] == -1.5
+    assert record["browser_self_ssp"] == 5.0
+    assert record["browser_self_fsp"] == 6.0
+    assert record["browser_self_msp"] == 8.0
+    assert record["browser_self_tsp"] == 7.0
+    assert record["browser_self_boost_ratio_sp_to_fsp"] == 1.25
+    assert record["browser_self_boost_ratio_tsp_to_fsp"] == 1.1666666667
+    assert record["browser_self_speed_band_available"] is True
+    assert record["browser_self_scang"] == 0.7
+    assert record["browser_self_spang"] == 0.8
+    assert record["browser_self_turn_physics_available"] is True
+    assert record["browser_self_turn_physics_scale_product"] == 0.56
+    assert record["browser_self_ehang"] == 0.4
+    assert record["browser_self_wehang"] == 0.45
+    assert record["browser_self_angle_to_ehang_delta"] == 0.1
+    assert record["browser_self_wang_to_wehang_delta"] == -0.05
+    assert record["browser_gsc"] == 0.9
+    assert record["browser_view_xx"] == 12000.0
+    assert record["browser_view_yy"] == 13000.0
+    assert record["browser_view_render_available"] is True
+
+
+def test_compact_record_computes_enemy_render_turn_speed_and_heading_aggregates():
+    record = _build_compact_record(
+        source="bot_control",
+        raw_data={
+            "my_snake": {"id": "auto-1"},
+            "snakes": [
+                {
+                    "render_offset_distance": 3.0,
+                    "turn_physics_available": True,
+                    "turn_physics_scale_product": 0.4,
+                    "speed_band_available": True,
+                    "boost_ratio_sp_to_fsp": 1.5,
+                    "ehang_available": True,
+                    "wehang_available": True,
+                    "angle_to_ehang_delta": -0.2,
+                    "wang_to_wehang_delta": 0.3,
+                },
+                {
+                    "render_offset_distance": 5.0,
+                    "turn_physics_available": True,
+                    "turn_physics_scale_product": 0.8,
+                    "speed_band_available": False,
+                    "boost_ratio_sp_to_fsp": 1.0,
+                    "ehang_available": True,
+                    "wehang_available": False,
+                    "angle_to_ehang_delta": 0.6,
+                    "wang_to_wehang_delta": -0.1,
+                },
+                {"render_offset_distance": None},
+            ],
+            "foods": [],
+        },
+        decision=None,
+        action=None,
+    )
+
+    assert record["browser_enemy_render_diagnostics_count"] == 3
+    assert record["browser_enemy_render_available_count"] == 2
+    assert record["browser_enemy_max_render_offset_distance"] == 5.0
+    assert record["browser_enemy_avg_render_offset_distance"] == 4.0
+    assert record["browser_enemy_turn_physics_available_count"] == 2
+    assert record["browser_enemy_max_turn_physics_scale_product"] == 0.8
+    assert record["browser_enemy_avg_turn_physics_scale_product"] == 0.6000000000000001
+    assert record["browser_enemy_speed_band_available_count"] == 1
+    assert record["browser_enemy_max_boost_ratio_sp_to_fsp"] == 1.5
+    assert record["browser_enemy_avg_boost_ratio_sp_to_fsp"] == 1.25
+    assert record["browser_enemy_render_heading_available_count"] == 2
+    assert record["browser_enemy_max_angle_to_ehang_delta"] == 0.6
+    assert record["browser_enemy_avg_angle_to_ehang_delta"] == 0.4
+    assert record["browser_enemy_max_wang_to_wehang_delta"] == 0.3
+    assert record["browser_enemy_avg_wang_to_wehang_delta"] == 0.2
+
+
+def test_compact_record_missing_render_diagnostics_stays_null():
+    record = _build_compact_record(
+        source="bot_control",
+        raw_data={"my_snake": {"id": "auto-1"}, "snakes": [{}], "foods": []},
+        decision=None,
+        action=None,
+    )
+
+    assert record["browser_self_render_x"] is None
+    assert record["browser_self_boost_ratio_sp_to_fsp"] is None
+    assert record["browser_self_speed_band_available"] is None
+    assert record["browser_self_turn_physics_available"] is None
+    assert record["browser_self_angle_to_ehang_delta"] is None
+    assert record["browser_gsc"] is None
+    assert record["browser_view_render_available"] is None
+    assert record["browser_enemy_render_diagnostics_count"] == 1
+    assert record["browser_enemy_render_available_count"] == 0
+    assert record["browser_enemy_max_render_offset_distance"] is None
+    assert record["browser_enemy_avg_render_offset_distance"] is None
+    assert record["browser_enemy_turn_physics_available_count"] == 0
+    assert record["browser_enemy_speed_band_available_count"] == 0
+    assert record["browser_enemy_render_heading_available_count"] == 0
+
+
 def test_repeated_stale_normal_bot_frames_do_not_stop_auto_recording(tmp_path):
     state = _runtime_state(tmp_path)
     start_auto_recording_if_needed(state, _playable_frame("auto-1"))
