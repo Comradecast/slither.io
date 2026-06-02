@@ -591,6 +591,16 @@ def browser_liveness_diagnostics(data: dict[str, object]) -> dict[str, object]:
         "browser_login_visible": _bool_or_none(data.get("login_visible")),
         "browser_play_visible": _bool_or_none(data.get("play_visible")),
         "browser_lastscore_visible": _bool_or_none(data.get("lastscore_visible")),
+        "browser_game_connected": _bool_or_none(data.get("game_connected")),
+        "browser_game_want_play": _bool_or_none(data.get("game_want_play")),
+        "browser_game_dead_mtm": data.get("game_dead_mtm"),
+        "browser_game_dead_mtm_active": _bool_or_none(data.get("game_dead_mtm_active")),
+        "browser_game_login_fr": data.get("game_login_fr"),
+        "browser_game_login_iv": data.get("game_login_iv"),
+        "browser_game_lb_fr": data.get("game_lb_fr"),
+        "browser_game_socket_ready_state": data.get("game_socket_ready_state"),
+        "browser_slither_dead_amt": data.get("slither_dead_amt"),
+        "browser_slither_alive_amt": data.get("slither_alive_amt"),
         "extension_protocol_version": client_recording_protocol_version(data),
     }
 

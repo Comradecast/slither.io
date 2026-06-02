@@ -319,7 +319,8 @@
             window.slither.dead !== true &&
             window.slither.alive !== false &&
             window.slither.playing !== false &&
-            window.playing !== false
+            window.playing !== false &&
+            !(typeof window.dead_mtm === 'number' && window.dead_mtm >= 0)
         );
     }
 
@@ -351,12 +352,36 @@
         };
     }
 
+    function browserGameSessionFacts() {
+        const player = window.slither || null;
+        return {
+            game_connected: typeof window.connected === 'boolean' ? window.connected : null,
+            game_want_play: typeof window.want_play === 'boolean' ? window.want_play : null,
+            game_dead_mtm: finiteNumberOrNull(window.dead_mtm),
+            game_dead_mtm_active: typeof window.dead_mtm === 'number' ? window.dead_mtm >= 0 : null,
+            game_login_fr: finiteNumberOrNull(window.login_fr),
+            game_login_iv: finiteNumberOrNull(window.login_iv),
+            game_lb_fr: finiteNumberOrNull(window.lb_fr),
+            game_socket_ready_state: (
+                window.ws && typeof window.ws.readyState === 'number'
+            ) ? window.ws.readyState : null,
+            slither_dead_amt: player ? finiteNumberOrNull(player.dead_amt) : null,
+            slither_alive_amt: player ? finiteNumberOrNull(player.alive_amt) : null,
+        };
+    }
+
     function browserSessionFacts(sessionEventType, sessionStateReason) {
         const player = window.slither || null;
         const startScreen = browserStartScreenFacts();
-        const inferredSessionEventType = (
-            sessionEventType === undefined || sessionEventType === null
-        ) && startScreen.start_screen_visible ? 'start_screen' : sessionEventType;
+        const gameSession = browserGameSessionFacts();
+        let inferredSessionEventType = sessionEventType;
+        if (inferredSessionEventType === undefined || inferredSessionEventType === null) {
+            if (gameSession.game_dead_mtm_active === true) {
+                inferredSessionEventType = 'death';
+            } else if (startScreen.start_screen_visible) {
+                inferredSessionEventType = 'start_screen';
+            }
+        }
         let alive = null;
         if (player && typeof player.alive === 'boolean') {
             alive = player.alive;
@@ -375,6 +400,16 @@
             login_visible: startScreen.login_visible,
             play_visible: startScreen.play_visible,
             lastscore_visible: startScreen.lastscore_visible,
+            game_connected: gameSession.game_connected,
+            game_want_play: gameSession.game_want_play,
+            game_dead_mtm: gameSession.game_dead_mtm,
+            game_dead_mtm_active: gameSession.game_dead_mtm_active,
+            game_login_fr: gameSession.game_login_fr,
+            game_login_iv: gameSession.game_login_iv,
+            game_lb_fr: gameSession.game_lb_fr,
+            game_socket_ready_state: gameSession.game_socket_ready_state,
+            slither_dead_amt: gameSession.slither_dead_amt,
+            slither_alive_amt: gameSession.slither_alive_amt,
             recording_protocol_version: ZEUS_RECORDING_PROTOCOL_VERSION,
         };
     }

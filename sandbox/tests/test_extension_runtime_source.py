@@ -90,6 +90,7 @@ def test_recording_death_detection_handles_dead_or_not_playing_player():
     assert "window.slither.alive !== false" in source
     assert "window.slither.playing !== false" in source
     assert "window.playing !== false" in source
+    assert "!(typeof window.dead_mtm === 'number' && window.dead_mtm >= 0)" in source
     assert "if (!isPlayerAlive())" in source
 
 
@@ -117,10 +118,17 @@ def test_player_payload_includes_liveness_flags():
     assert "const login = document.getElementById('login')" in source
     assert "const playHolder = document.getElementById('playh')" in source
     assert "const lastScore = document.getElementById('lastscore')" in source
+    assert "function browserGameSessionFacts()" in source
+    assert "game_connected: typeof window.connected === 'boolean' ? window.connected : null" in source
+    assert "game_want_play: typeof window.want_play === 'boolean' ? window.want_play : null" in source
+    assert "game_dead_mtm: finiteNumberOrNull(window.dead_mtm)" in source
+    assert "game_dead_mtm_active: typeof window.dead_mtm === 'number' ? window.dead_mtm >= 0 : null" in source
+    assert "game_socket_ready_state" in source
     assert "function browserSessionFacts(sessionEventType, sessionStateReason)" in source
     assert "my_snake_present: !!player" in source
     assert "my_snake_id: player && player.id !== undefined ? player.id : null" in source
-    assert "startScreen.start_screen_visible ? 'start_screen' : sessionEventType" in source
+    assert "inferredSessionEventType = 'death'" in source
+    assert "inferredSessionEventType = 'start_screen'" in source
     assert "session_event_type: inferredSessionEventType === undefined ? null : inferredSessionEventType" in source
     assert "start_screen_visible: startScreen.start_screen_visible" in source
 

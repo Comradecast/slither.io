@@ -21,9 +21,13 @@ def test_sync_extension_runtime_copies_repo_runtime(tmp_path):
     assert "playing: typeof window.playing === 'boolean' ? window.playing : null" in synced
     assert "function browserStartScreenFacts()" in synced
     assert "const login = document.getElementById('login')" in synced
+    assert "function browserGameSessionFacts()" in synced
+    assert "game_dead_mtm: finiteNumberOrNull(window.dead_mtm)" in synced
+    assert "game_dead_mtm_active: typeof window.dead_mtm === 'number' ? window.dead_mtm >= 0 : null" in synced
     assert "function browserSessionFacts(sessionEventType, sessionStateReason)" in synced
     assert "my_snake_present: !!player" in synced
-    assert "startScreen.start_screen_visible ? 'start_screen' : sessionEventType" in synced
+    assert "inferredSessionEventType = 'death'" in synced
+    assert "inferredSessionEventType = 'start_screen'" in synced
     assert "recording_protocol_version: ZEUS_RECORDING_PROTOCOL_VERSION" in synced
     assert "sendControlState('manual_recording_toggle')" in synced
 

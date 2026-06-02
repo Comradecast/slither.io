@@ -67,6 +67,13 @@ The fields in this section are the current bridge contract, not necessarily the 
 | `login_visible` | Current | DOM visibility for `#login`. |
 | `play_visible` | Current | DOM visibility for `#playh`. |
 | `lastscore_visible` | Current | DOM visibility for `#lastscore`. |
+| `game_dead_mtm` | Current | Raw game death-transition timestamp marker when available. Values `>= 0` indicate the game has entered its death transition. |
+| `game_dead_mtm_active` | Current | Boolean derived from `game_dead_mtm >= 0`. |
+| `game_connected` | Current | Raw game server connection flag when available. |
+| `game_want_play` | Current | Raw game play-request flag when available. |
+| `game_login_fr`, `game_login_iv`, `game_lb_fr` | Current | Raw login/death fade state values used to diagnose transition timing. |
+| `game_socket_ready_state` | Current | Raw game websocket `readyState` when available. |
+| `slither_dead_amt`, `slither_alive_amt` | Current | Raw player snake death/alive animation amounts when available. |
 | `recording_protocol_version` | Current | Top-level recording/session diagnostics protocol version, mirrored from `client_runtime`. |
 | `control` | Current | Bot enabled, recording enabled, and behavior mode. |
 | `session_event` | Optional current | Used for death events during recording. |
@@ -199,12 +206,15 @@ Every compact JSONL frame now preserves scalar browser/session/liveness
 diagnostics at top level: recording source/id/status, browser `playing`,
 `alive`, `dead`, `my_snake_present`, `my_snake_id`, session event type/reason,
 start-screen DOM visibility (`start_screen_visible`, `login_visible`,
-`play_visible`, `lastscore_visible`), payload liveness/session-event presence
-flags, extension connection id, and recording protocol version. These fields are
-intentionally not hidden only in nested debug structures so failed live runs can
-show whether the browser reported a live snake, reported an explicit terminal
-state, returned to the start screen while snake globals looked stale, omitted
-liveness, or disconnected before a terminal packet arrived.
+`play_visible`, `lastscore_visible`), raw game session markers (`game_dead_mtm`,
+`game_dead_mtm_active`, `game_connected`, `game_want_play`, login fade state,
+game websocket ready state, and snake alive/dead animation amounts), payload
+liveness/session-event presence flags, extension connection id, and recording
+protocol version. These fields are intentionally not hidden only in nested debug
+structures so failed live runs can show whether the browser reported a live
+snake, reported an explicit terminal state, entered the game death transition,
+returned to the start screen while snake globals looked stale, omitted liveness,
+or disconnected before a terminal packet arrived.
 
 Geometry danger telemetry does not itself stop recordings. Fields such as
 collision-imminent, no-safe-candidate, negative clearance, or collision pressure

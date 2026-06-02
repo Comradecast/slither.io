@@ -443,6 +443,16 @@ def test_compact_record_includes_liveness_session_diagnostics():
         "login_visible": False,
         "play_visible": False,
         "lastscore_visible": False,
+        "game_connected": False,
+        "game_want_play": False,
+        "game_dead_mtm": 12345.0,
+        "game_dead_mtm_active": True,
+        "game_login_fr": 0.5,
+        "game_login_iv": -2,
+        "game_lb_fr": 0.25,
+        "game_socket_ready_state": 3,
+        "slither_dead_amt": 0.4,
+        "slither_alive_amt": 1.0,
     }))
 
     assert record["browser_playing"] is False
@@ -457,6 +467,16 @@ def test_compact_record_includes_liveness_session_diagnostics():
     assert record["browser_login_visible"] is False
     assert record["browser_play_visible"] is False
     assert record["browser_lastscore_visible"] is False
+    assert record["browser_game_connected"] is False
+    assert record["browser_game_want_play"] is False
+    assert record["browser_game_dead_mtm"] == 12345.0
+    assert record["browser_game_dead_mtm_active"] is True
+    assert record["browser_game_login_fr"] == 0.5
+    assert record["browser_game_login_iv"] == -2
+    assert record["browser_game_lb_fr"] == 0.25
+    assert record["browser_game_socket_ready_state"] == 3
+    assert record["browser_slither_dead_amt"] == 0.4
+    assert record["browser_slither_alive_amt"] == 1.0
     assert record["extension_protocol_version"] == 2
 
 
