@@ -57,6 +57,13 @@ The fields in this section are the current bridge contract, not necessarily the 
 | `foods` | Current | List of food pellets and preys, with preys tagged by `is_prey`. |
 | `map_radius` | Current | Usually `window.grd || 40000`; Python recenters coordinates around this. |
 | `playing` | Current | Top-level page playing flag when available, used as an early session-end signal. |
+| `alive` | Current | Top-level player liveness flag when the browser exposes an explicit boolean; otherwise `null`. |
+| `dead` | Current | Top-level player dead flag when a player object is present; otherwise `null`. |
+| `my_snake_present` | Current | Explicit boolean stating whether the runtime found the player snake object. |
+| `my_snake_id` | Current | Explicit browser snake id for the player object when present, or the last known id on a terminal death packet. |
+| `session_event_type` | Current | Explicit scalar session transition type, such as `death`; `null` on normal frames. |
+| `session_state_reason` | Current | Optional scalar reason for a session-state packet, such as `player_not_alive`. |
+| `recording_protocol_version` | Current | Top-level recording/session diagnostics protocol version, mirrored from `client_runtime`. |
 | `control` | Current | Bot enabled, recording enabled, and behavior mode. |
 | `session_event` | Optional current | Used for death events during recording. |
 
@@ -177,9 +184,27 @@ active. It immediately finalizes auto recordings before normal bot decision work
 on the first hard session-end signal: `session_event.type == "death"`,
 `my_snake.dead == true`, `my_snake.alive == false`, `my_snake.playing == false`,
 top-level `playing == false`, missing `my_snake` after an active session, or a
-real snake id change. F3/manual recording remains available as a debug override;
-while manual recording is active, auto recording does not start or stop that
-manual session.
+real snake id change. It also finalizes active auto recordings when the
+extension websocket disconnects or when the bridge shuts down, appending a final
+`session_end` event with reason `extension_disconnected` or `bridge_shutdown`.
+F3/manual recording remains available as a debug override; while manual
+recording is active, auto recording does not start or stop that manual session,
+and extension disconnect does not unexpectedly finalize it.
+
+Every compact JSONL frame now preserves scalar browser/session/liveness
+diagnostics at top level: recording source/id/status, browser `playing`,
+`alive`, `dead`, `my_snake_present`, `my_snake_id`, session event type/reason,
+payload liveness/session-event presence flags, extension connection id, and
+recording protocol version. These fields are intentionally not hidden only in
+nested debug structures so failed live runs can show whether the browser
+reported a live snake, reported an explicit terminal state, omitted liveness, or
+disconnected before a terminal packet arrived.
+
+Geometry danger telemetry does not itself stop recordings. Fields such as
+collision-imminent, no-safe-candidate, negative clearance, or collision pressure
+remain bot-risk diagnostics only; recording finalization still requires an
+authoritative browser/session signal, snake id change, extension disconnect, or
+bridge shutdown.
 
 `inject.js` applies the command by setting:
 

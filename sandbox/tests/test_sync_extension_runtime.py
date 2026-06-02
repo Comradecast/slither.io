@@ -17,9 +17,12 @@ def test_sync_extension_runtime_copies_repo_runtime(tmp_path):
     synced = destination.read_text(encoding="utf-8")
     assert "ZEUS_RECORDING_PROTOCOL_VERSION = 2" in synced
     assert "dead: window.slither.dead === true" in synced
-    assert "alive: window.slither.alive === false ? false : null" in synced
+    assert "alive: typeof window.slither.alive === 'boolean' ? window.slither.alive : null" in synced
     assert "playing: typeof window.playing === 'boolean' ? window.playing : null" in synced
-    assert "map_radius: window.grd || 40000,\n            playing:" in synced
+    assert "function browserSessionFacts(sessionEventType, sessionStateReason)" in synced
+    assert "my_snake_present: !!player" in synced
+    assert "session_event_type: sessionEventType === undefined ? null : sessionEventType" in synced
+    assert "recording_protocol_version: ZEUS_RECORDING_PROTOCOL_VERSION" in synced
     assert "sendControlState('manual_recording_toggle')" in synced
 
 

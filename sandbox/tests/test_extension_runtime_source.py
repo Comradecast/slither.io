@@ -69,6 +69,7 @@ def test_runtime_messages_include_recording_protocol_version():
     assert "ZEUS_RUNTIME_VERSION" in source
     assert "ZEUS_RECORDING_PROTOCOL_VERSION = 2" in source
     assert "client_runtime: clientRuntimeMetadata()" in source
+    assert "recording_protocol_version: ZEUS_RECORDING_PROTOCOL_VERSION" in source
     assert "control_event_id" in source
     assert "control_event_timestamp_ms" in source
 
@@ -94,10 +95,12 @@ def test_recording_death_detection_handles_dead_or_not_playing_player():
 
 def test_recording_death_event_does_not_stop_local_recording():
     source = _source()
-    death_block = source[source.index("session_event:"):]
+    death_block = source[source.index("const deathFacts = Object.assign"):]
 
     assert "type: 'death'" in death_block
-    assert "playing: typeof window.playing === 'boolean' ? window.playing : null" in death_block
+    assert "browserSessionFacts('death', 'player_not_alive')" in death_block
+    assert "my_snake_present: false" in death_block
+    assert "my_snake_id: lastKnownSnake.id" in death_block
     assert "lastKnownSnake = null;" in death_block
     assert "updateControlStatus();" in death_block
     assert "finalizeRecording" not in source
@@ -108,6 +111,20 @@ def test_player_payload_includes_liveness_flags():
     source = _source()
 
     assert "dead: window.slither.dead === true" in source
-    assert "alive: window.slither.alive === false ? false : null" in source
+    assert "alive: typeof window.slither.alive === 'boolean' ? window.slither.alive : null" in source
     assert "playing: typeof window.playing === 'boolean' ? window.playing : null" in source
-    assert "map_radius: window.grd || 40000,\n            playing:" in source
+    assert "function browserSessionFacts(sessionEventType, sessionStateReason)" in source
+    assert "my_snake_present: !!player" in source
+    assert "my_snake_id: player && player.id !== undefined ? player.id : null" in source
+    assert "session_event_type: sessionEventType === undefined ? null : sessionEventType" in source
+
+
+def test_runtime_packets_include_explicit_session_facts():
+    source = _source()
+
+    assert "Object.assign({\n                client_runtime: clientRuntimeMetadata()" in source
+    assert "}, browserSessionFacts(null));" in source
+    assert "Object.assign({\n                    client_runtime: clientRuntimeMetadata()" in source
+    assert "}, deathFacts)))" in source
+    assert "let state = Object.assign({" in source
+    assert "}, browserSessionFacts(null));" in source

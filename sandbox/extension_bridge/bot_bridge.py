@@ -18,6 +18,12 @@ logging.getLogger("websockets.server").setLevel(logging.CRITICAL)
 logging.getLogger("websockets.asyncio.server").setLevel(logging.CRITICAL)
 
 REQUIRED_RECORDING_PROTOCOL_VERSION = 2
+AUTO_RECORDING_EXTENSION_DISCONNECTED_LOG_PREFIX = (
+    "Auto recording hard stop detected: reason=extension_disconnected"
+)
+AUTO_RECORDING_BRIDGE_SHUTDOWN_LOG_PREFIX = (
+    "Auto recording hard stop detected: reason=bridge_shutdown"
+)
 EXTENSION_RUNTIME_HINT = (
     r"C:\dev\slither_extension\inject.js or sandbox/extension_runtime/inject.js"
 )
@@ -80,6 +86,10 @@ def create_runtime_state() -> dict[str, object]:
         "auto_recording_enabled": True,
         "manual_recording_override": False,
         "recording_missing_frame_count": 0,
+        "recording_missing_liveness_frame_count": 0,
+        "recording_last_liveness_seen_frame": None,
+        "recording_last_session_event_type": None,
+        "recording_liveness_warning_count": 0,
         "behavior_mode": "normal",
         "active_client_id": None,
         "next_client_id": 0,
@@ -147,6 +157,8 @@ def is_explicit_recording_control(data: dict[str, object]) -> bool:
 def client_recording_protocol_version(data: dict[str, object]) -> int | None:
     runtime = data.get("client_runtime") if isinstance(data.get("client_runtime"), dict) else {}
     value = runtime.get("recording_protocol_version")
+    if value is None:
+        value = data.get("recording_protocol_version")
     if isinstance(value, bool):
         return None
     try:
@@ -532,6 +544,53 @@ def _first_not_none(*values: object) -> object | None:
     return None
 
 
+def _bool_or_none(value: object) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
+def browser_liveness_diagnostics(data: dict[str, object]) -> dict[str, object]:
+    snake_data = data.get("my_snake") if isinstance(data.get("my_snake"), dict) else None
+    session_event = data.get("session_event") if isinstance(data.get("session_event"), dict) else None
+    session_event_type = _first_not_none(
+        data.get("session_event_type"),
+        session_event.get("type") if isinstance(session_event, dict) else None,
+    )
+    top_level_liveness_keys = {"playing", "alive", "dead", "my_snake_present", "my_snake_id"}
+    snake_liveness_keys = {"playing", "alive", "dead"}
+    has_liveness = any(key in data for key in top_level_liveness_keys) or (
+        isinstance(snake_data, dict) and any(key in snake_data for key in snake_liveness_keys)
+    )
+    return {
+        "browser_playing": _first_not_none(
+            _bool_or_none(data.get("playing")),
+            _bool_or_none(snake_data.get("playing") if isinstance(snake_data, dict) else None),
+        ),
+        "browser_alive": _first_not_none(
+            _bool_or_none(data.get("alive")),
+            _bool_or_none(snake_data.get("alive") if isinstance(snake_data, dict) else None),
+        ),
+        "browser_dead": _first_not_none(
+            _bool_or_none(data.get("dead")),
+            _bool_or_none(snake_data.get("dead") if isinstance(snake_data, dict) else None),
+        ),
+        "browser_my_snake_present": _first_not_none(
+            _bool_or_none(data.get("my_snake_present")),
+            isinstance(snake_data, dict),
+        ),
+        "browser_my_snake_id": _first_not_none(data.get("my_snake_id"), browser_snake_id(snake_data)),
+        "browser_session_event_type": session_event_type,
+        "browser_session_state_reason": _first_not_none(
+            data.get("session_state_reason"),
+            session_event.get("reason") if isinstance(session_event, dict) else None,
+        ),
+        "browser_payload_has_liveness": bool(has_liveness),
+        "browser_payload_has_session_event": bool(
+            isinstance(session_event, dict) or session_event_type is not None
+        ),
+        "extension_protocol_version": client_recording_protocol_version(data),
+    }
+
+
 def _build_compact_record(
     *,
     source: str,
@@ -806,6 +865,30 @@ def append_recording_record(
             action=action,
             event=event,
         )
+        record.update(browser_liveness_diagnostics(raw_data))
+        record.update({
+            "recording_source": session.get("recording_source"),
+            "recording_snake_id": runtime_state.get("recording_snake_id"),
+            "recording_enabled": runtime_state.get("recording_enabled") is True,
+            "recording_started": False,
+            "recording_stopped": event is not None and event.get("type") in {
+                "death",
+                "death_inferred",
+                "session_end",
+            },
+            "recording_stop_reason": event.get("reason") if isinstance(event, dict) else None,
+            "recording_missing_liveness_frame_count": runtime_state.get(
+                "recording_missing_liveness_frame_count"
+            ),
+            "recording_last_liveness_seen_frame": runtime_state.get(
+                "recording_last_liveness_seen_frame"
+            ),
+            "recording_last_session_event_type": runtime_state.get(
+                "recording_last_session_event_type"
+            ),
+            "extension_connection_id": runtime_state.get("active_client_id"),
+            "extension_protocol_version": client_recording_protocol_version(raw_data),
+        })
 
     recording_path = session["path"]
     with recording_path.open("a", encoding="utf-8") as handle:
@@ -832,6 +915,10 @@ def finalize_recording_session(runtime_state: dict[str, object], *, reason: str)
     runtime_state["last_recording_result"] = result
     runtime_state["recording_snake_id"] = None
     runtime_state["recording_missing_frame_count"] = 0
+    runtime_state["recording_missing_liveness_frame_count"] = 0
+    runtime_state["recording_last_liveness_seen_frame"] = None
+    runtime_state["recording_last_session_event_type"] = None
+    runtime_state["recording_liveness_warning_count"] = 0
     if result.get("source") == "bot_control" and session.get("recording_source") == "auto":
         print(
             f"Auto session recording finished: {result['path']} "
@@ -889,12 +976,43 @@ def recording_response_fields(runtime_state: dict[str, object]) -> dict[str, obj
     }
 
 
+def track_auto_recording_liveness_diagnostics(
+    runtime_state: dict[str, object],
+    data: dict[str, object],
+) -> None:
+    if active_recording_source(runtime_state) != "auto":
+        return
+    diagnostics = browser_liveness_diagnostics(data)
+    stats = runtime_state.get("stats")
+    frame_count = stats.get("messages_received") if isinstance(stats, dict) else None
+    session_event_type = diagnostics.get("browser_session_event_type")
+    if session_event_type is not None:
+        runtime_state["recording_last_session_event_type"] = session_event_type
+    if diagnostics.get("browser_payload_has_liveness") is True:
+        runtime_state["recording_missing_liveness_frame_count"] = 0
+        runtime_state["recording_last_liveness_seen_frame"] = frame_count
+        return
+    missing_count = int(runtime_state.get("recording_missing_liveness_frame_count", 0)) + 1
+    runtime_state["recording_missing_liveness_frame_count"] = missing_count
+    warning_count = int(runtime_state.get("recording_liveness_warning_count", 0))
+    if missing_count == 1 or missing_count % 300 == 0:
+        runtime_state["recording_liveness_warning_count"] = warning_count + 1
+        print("Auto recording diagnostic: liveness fields missing while auto recording active")
+
+
 def auto_recording_stop_reason(runtime_state: dict[str, object], data: dict[str, object]) -> str | None:
     if active_recording_source(runtime_state) != "auto":
         return None
+    track_auto_recording_liveness_diagnostics(runtime_state, data)
     session_event = data.get("session_event") if isinstance(data.get("session_event"), dict) else None
-    if session_event is not None and session_event.get("type") == "death":
+    session_event_type = _first_not_none(
+        data.get("session_event_type"),
+        session_event.get("type") if isinstance(session_event, dict) else None,
+    )
+    if session_event_type == "death":
         return "death_event"
+    if session_event_type in {"start_screen", "session_end"}:
+        return str(session_event_type)
     snake_data = data.get("my_snake")
     if not isinstance(snake_data, dict):
         runtime_state["recording_missing_frame_count"] = int(
@@ -988,6 +1106,54 @@ def finalize_auto_recording_if_needed(
     return finalize_recording_session(runtime_state, reason=reason)
 
 
+def finalize_active_auto_recording(
+    runtime_state: dict[str, object],
+    *,
+    reason: str,
+) -> dict[str, object] | None:
+    source = active_recording_source(runtime_state)
+    if source != "auto":
+        if reason == "extension_disconnected" and source == "manual":
+            print("Manual recording active during extension disconnect; leaving session open.")
+        return None
+    session = runtime_state.get("recording_session")
+    previous_snake_id = runtime_state.get("recording_snake_id")
+    records = int(session.get("frames_written", 0)) if isinstance(session, dict) else 0
+    print(
+        "Auto recording hard stop detected: "
+        f"reason={reason} snake_id={previous_snake_id}"
+    )
+    event = {
+        "type": "session_end",
+        "reason": reason,
+        "previous_snake_id": previous_snake_id,
+        "records": records,
+    }
+    append_recording_record(
+        runtime_state,
+        raw_data={
+            "client_runtime": {
+                "recording_protocol_version": REQUIRED_RECORDING_PROTOCOL_VERSION,
+            },
+            "my_snake": None,
+            "snakes": [],
+            "foods": [],
+            "my_snake_present": False,
+            "my_snake_id": previous_snake_id,
+            "playing": None,
+            "alive": None,
+            "dead": None,
+            "session_event_type": "session_end",
+            "session_state_reason": reason,
+        },
+        decision=None,
+        action=None,
+        event=event,
+    )
+    runtime_state["recording_enabled"] = False
+    return finalize_recording_session(runtime_state, reason=reason)
+
+
 def persist_runtime_stats(runtime_state: dict[str, object], *, closed_at: str | None = None) -> dict[str, object]:
     manifest_path: Path = runtime_state["manifest_path"]
     stats = runtime_state.get("stats")
@@ -1010,6 +1176,7 @@ async def bot_handler(websocket, runtime_state: dict[str, object]):
     stats = runtime_state["stats"]
 
     bot_controller = None
+    disconnect_reason = None
 
     try:
         async for message in websocket:
@@ -1249,15 +1416,18 @@ async def bot_handler(websocket, runtime_state: dict[str, object]):
                 response["recording_started"] = True
                 response["recording_source"] = "auto"
             await websocket.send(json.dumps(response))
-
+        disconnect_reason = "extension_disconnected"
     except websockets.exceptions.ConnectionClosed:
         print("Extension disconnected.")
+        disconnect_reason = "extension_disconnected"
     except Exception as exc:
         print(f"Error: {exc}")
         import traceback
 
         traceback.print_exc()
     finally:
+        if disconnect_reason is not None and is_active_runtime_client(runtime_state, client_id):
+            finalize_active_auto_recording(runtime_state, reason=disconnect_reason)
         persist_runtime_stats(runtime_state, closed_at=utc_timestamp_iso())
 
 
@@ -1277,13 +1447,17 @@ async def main():
         "Auto recording: "
         f"{'enabled' if runtime_state.get('auto_recording_enabled') is True else 'disabled'}"
     )
-    async with websockets.serve(
-        lambda ws: bot_handler(ws, runtime_state),
-        "localhost",
-        8765,
-        logger=logging.getLogger("websockets"),
-    ):
-        await asyncio.Future()
+    try:
+        async with websockets.serve(
+            lambda ws: bot_handler(ws, runtime_state),
+            "localhost",
+            8765,
+            logger=logging.getLogger("websockets"),
+        ):
+            await asyncio.Future()
+    finally:
+        finalize_active_auto_recording(runtime_state, reason="bridge_shutdown")
+        persist_runtime_stats(runtime_state, closed_at=utc_timestamp_iso())
 
 
 if __name__ == "__main__":

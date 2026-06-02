@@ -284,10 +284,10 @@
 
     function sendControlState(controlEvent) {
         if (botConnected && botWs && botWs.readyState === WebSocket.OPEN) {
-            const message = {
+            const message = Object.assign({
                 client_runtime: clientRuntimeMetadata(),
                 control: controlPayload(),
-            };
+            }, browserSessionFacts(null));
             if (controlEvent) {
                 message.control_event = controlEvent;
                 message.control_event_id = ++controlEventSequence;
@@ -321,6 +321,26 @@
             window.slither.playing !== false &&
             window.playing !== false
         );
+    }
+
+    function browserSessionFacts(sessionEventType, sessionStateReason) {
+        const player = window.slither || null;
+        let alive = null;
+        if (player && typeof player.alive === 'boolean') {
+            alive = player.alive;
+        }
+        return {
+            playing: typeof window.playing === 'boolean'
+                ? window.playing
+                : (player && typeof player.playing === 'boolean' ? player.playing : null),
+            alive: alive,
+            dead: player ? player.dead === true : null,
+            my_snake_present: !!player,
+            my_snake_id: player && player.id !== undefined ? player.id : null,
+            session_event_type: sessionEventType === undefined ? null : sessionEventType,
+            session_state_reason: sessionStateReason === undefined ? null : sessionStateReason,
+            recording_protocol_version: ZEUS_RECORDING_PROTOCOL_VERSION,
+        };
     }
 
     function toggleBehaviorMode() {
@@ -781,13 +801,18 @@
         const shouldStreamState = isBotEnabled || isRecordingEnabled;
         if (!isPlayerAlive()) {
             if (shouldStreamState && isRecordingEnabled && lastKnownSnake) {
-                botWs.send(JSON.stringify({
+                const deathFacts = Object.assign(browserSessionFacts('death', 'player_not_alive'), {
+                    alive: false,
+                    dead: true,
+                    my_snake_present: false,
+                    my_snake_id: lastKnownSnake.id,
+                });
+                botWs.send(JSON.stringify(Object.assign({
                     client_runtime: clientRuntimeMetadata(),
                     my_snake: null,
                     snakes: [],
                     foods: [],
                     map_radius: window.grd || 40000,
-                    playing: typeof window.playing === 'boolean' ? window.playing : null,
                     control: controlPayload(),
                     session_event: {
                         type: 'death',
@@ -796,7 +821,7 @@
                         runtime_version: ZEUS_RUNTIME_VERSION,
                         recording_protocol_version: ZEUS_RECORDING_PROTOCOL_VERSION,
                     },
-                }));
+                }, deathFacts)));
                 lastKnownSnake = null;
                 updateControlStatus();
             }
@@ -809,7 +834,7 @@
         };
         if (!shouldStreamState) return;
 
-        let state = {
+        let state = Object.assign({
             client_runtime: clientRuntimeMetadata(),
             my_snake: {
                 id: window.slither.id,
@@ -822,7 +847,7 @@
                 sct: finiteNumberOrNull(window.slither.sct),
                 fam: finiteNumberOrNull(window.slither.fam),
                 dead: window.slither.dead === true,
-                alive: window.slither.alive === false ? false : null,
+                alive: typeof window.slither.alive === 'boolean' ? window.slither.alive : null,
                 playing: typeof window.playing === 'boolean' ? window.playing : null,
                 control_x: window.xm,
                 control_y: window.ym,
@@ -834,9 +859,8 @@
             snakes: [],
             foods: [],
             map_radius: window.grd || 40000,
-            playing: typeof window.playing === 'boolean' ? window.playing : null,
             control: controlPayload()
-        };
+        }, browserSessionFacts(null));
 
         if (window.slithers) {
             for (let i=0; i<window.slithers.length; i++) {

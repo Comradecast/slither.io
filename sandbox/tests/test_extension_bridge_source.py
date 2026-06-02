@@ -6,8 +6,10 @@ from sandbox.extension_bridge.bot_bridge import (
     activate_runtime_client,
     apply_runtime_behavior_mode,
     auto_recording_stop_reason,
+    browser_liveness_diagnostics,
     client_recording_protocol_version,
     enemy_snakes_from_browser_payloads,
+    finalize_active_auto_recording,
     finalize_recording_session,
     finalize_auto_recording_if_needed,
     food_from_browser_payload,
@@ -44,6 +46,11 @@ def _runtime_state(tmp_path: Path) -> dict[str, object]:
         "auto_recording_enabled": True,
         "manual_recording_override": False,
         "recording_missing_frame_count": 0,
+        "recording_missing_liveness_frame_count": 0,
+        "recording_last_liveness_seen_frame": None,
+        "recording_last_session_event_type": None,
+        "recording_liveness_warning_count": 0,
+        "stats": {"messages_received": 0, "records_written": 0},
         "behavior_mode": "normal",
         "active_client_id": None,
         "next_client_id": 0,
@@ -68,6 +75,12 @@ def _playable_frame(snake_id: object = "snake-live") -> dict[str, object]:
         "foods": [],
         "map_radius": 0.0,
         "playing": True,
+        "alive": None,
+        "dead": False,
+        "my_snake_present": True,
+        "my_snake_id": snake_id,
+        "session_event_type": None,
+        "recording_protocol_version": 2,
         "control": {"bot_enabled": True, "recording_enabled": False},
     }
 
@@ -306,6 +319,40 @@ def test_auto_stop_appends_final_event_record_with_cause_detail(tmp_path):
     assert record["event"]["current_snake_id"] == "auto-2"
 
 
+def test_active_auto_recording_finalizes_on_extension_disconnect(tmp_path):
+    state = _runtime_state(tmp_path)
+    state["active_client_id"] = 7
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+
+    result = finalize_active_auto_recording(state, reason="extension_disconnected")
+
+    assert result is not None
+    assert result["reason"] == "extension_disconnected"
+    assert state["recording_session"] is None
+    records = Path(result["path"]).read_text(encoding="utf-8").strip().splitlines()
+    record = json.loads(records[-1])
+    assert record["event"]["type"] == "session_end"
+    assert record["event"]["reason"] == "extension_disconnected"
+    assert record["event"]["previous_snake_id"] == "auto-1"
+    assert record["event"]["records"] == 0
+    assert record["browser_my_snake_present"] is False
+    assert record["extension_connection_id"] == 7
+
+
+def test_active_auto_recording_finalizes_on_bridge_shutdown(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+
+    result = finalize_active_auto_recording(state, reason="bridge_shutdown")
+
+    assert result is not None
+    assert result["reason"] == "bridge_shutdown"
+    record = json.loads(Path(result["path"]).read_text(encoding="utf-8").strip())
+    assert record["event"]["type"] == "session_end"
+    assert record["event"]["reason"] == "bridge_shutdown"
+    assert record["event"]["previous_snake_id"] == "auto-1"
+
+
 def test_repeated_stale_packets_do_not_refinalize_auto_recording(tmp_path):
     state = _runtime_state(tmp_path)
     start_auto_recording_if_needed(state, _playable_frame("auto-1"))
@@ -341,6 +388,18 @@ def test_auto_stop_does_not_close_manual_recording(tmp_path):
     assert state["recording_session"] is session
 
 
+def test_disconnect_finalizer_does_not_close_manual_recording(tmp_path):
+    state = _runtime_state(tmp_path)
+
+    set_recording_enabled(state, True, source="bot_control")
+    session = state["recording_session"]
+    result = finalize_active_auto_recording(state, reason="extension_disconnected")
+
+    assert result is None
+    assert state["recording_session"] is session
+    assert state["recording_session"]["recording_source"] == "manual"
+
+
 def test_recording_response_fields_include_diagnostics(tmp_path):
     state = _runtime_state(tmp_path)
     start_auto_recording_if_needed(state, _playable_frame("auto-1"))
@@ -351,6 +410,87 @@ def test_recording_response_fields_include_diagnostics(tmp_path):
     assert response["recording_path"] == str(state["recording_session"]["path"])
     assert response["recording_source"] == "auto"
     assert response["recording_snake_id"] == "auto-1"
+
+
+def test_compact_record_includes_liveness_session_diagnostics():
+    record = _build_compact_record(
+        source="bot_control",
+        raw_data={
+            "client_runtime": {"recording_protocol_version": 2},
+            "my_snake": {"id": "auto-1", "alive": False, "dead": True, "playing": False},
+            "snakes": [],
+            "foods": [],
+            "playing": False,
+            "my_snake_present": True,
+            "my_snake_id": "auto-1",
+            "session_event_type": "death",
+        },
+        decision=None,
+        action=None,
+    )
+    record.update(browser_liveness_diagnostics({
+        "client_runtime": {"recording_protocol_version": 2},
+        "my_snake": {"id": "auto-1", "alive": False, "dead": True, "playing": False},
+        "playing": False,
+        "my_snake_present": True,
+        "my_snake_id": "auto-1",
+        "session_event_type": "death",
+    }))
+
+    assert record["browser_playing"] is False
+    assert record["browser_alive"] is False
+    assert record["browser_dead"] is True
+    assert record["browser_my_snake_present"] is True
+    assert record["browser_my_snake_id"] == "auto-1"
+    assert record["browser_session_event_type"] == "death"
+    assert record["browser_payload_has_liveness"] is True
+    assert record["browser_payload_has_session_event"] is True
+    assert record["extension_protocol_version"] == 2
+
+
+def test_liveness_diagnostics_distinguish_missing_false_and_dead_true():
+    missing = browser_liveness_diagnostics({"my_snake": {"id": "auto-1"}})
+    alive_false = browser_liveness_diagnostics({"my_snake": {"id": "auto-1", "alive": False}})
+    dead_true = browser_liveness_diagnostics({"my_snake": {"id": "auto-1", "dead": True}})
+
+    assert missing["browser_payload_has_liveness"] is False
+    assert missing["browser_alive"] is None
+    assert alive_false["browser_payload_has_liveness"] is True
+    assert alive_false["browser_alive"] is False
+    assert dead_true["browser_dead"] is True
+
+
+def test_repeated_stale_normal_bot_frames_do_not_stop_auto_recording(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    frame = _playable_frame("auto-1")
+
+    first = finalize_auto_recording_if_needed(state, frame)
+    second = finalize_auto_recording_if_needed(state, frame)
+
+    assert first is None
+    assert second is None
+    assert state["recording_session"] is not None
+
+
+def test_geometry_risk_telemetry_alone_does_not_stop_auto_recording(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    frame = _playable_frame("auto-1")
+
+    result = finalize_auto_recording_if_needed(
+        state,
+        frame,
+        decision={
+            "geometry_foundation_collision_imminent": True,
+            "geometry_foundation_no_safe_candidate": True,
+            "geometry_foundation_effective_total_clearance": -12.0,
+            "geometry_foundation_clearance_pressure_level": "collision",
+        },
+    )
+
+    assert result is None
+    assert state["recording_session"] is not None
 
 
 def test_repeated_recording_false_packets_do_not_finalize_repeatedly(tmp_path):
@@ -489,7 +629,10 @@ def test_bridge_logs_auto_recording_lifecycle():
     assert "Auto recording start trigger:" in source
     assert "Auto session recording started:" in source
     assert "Auto recording hard stop detected:" in source
+    assert "reason=extension_disconnected" in source
+    assert "reason=bridge_shutdown" in source
     assert "Auto session recording finished:" in source
+    assert "liveness fields missing while auto recording active" in source
 
 
 def test_bridge_response_source_includes_recording_diagnostics():
@@ -500,6 +643,11 @@ def test_bridge_response_source_includes_recording_diagnostics():
     assert '"recording_stopped"' in source
     assert '"recording_stop_reason"' in source
     assert '"recording_snake_id"' in source
+    assert '"browser_playing"' in source
+    assert '"browser_alive"' in source
+    assert '"browser_dead"' in source
+    assert '"browser_my_snake_present"' in source
+    assert '"browser_payload_has_liveness"' in source
 
 
 def test_recording_session_creates_empty_file_on_start(tmp_path):
