@@ -67,6 +67,7 @@ class Config:
     AI_BEHAVIOR_MODE: str = "normal"      # normal | shadow
     GEOMETRY_FOUNDATION_CONTROLLER_ENABLED: bool = True
     LEGACY_CONTROLLER_TELEMETRY_ENABLED: bool = True
+    ENEMY_WANG_BLEND: float = 0.3
     AI_SHADOW_MARGIN: float = 70.0        # Desired distance behind a target snake
     AI_SHADOW_BOOST_LAG_DISTANCE: float = 140.0
     AI_SHADOW_BOOST_MAX_THREATS: int = 400

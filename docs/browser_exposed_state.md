@@ -273,6 +273,21 @@ geometry_foundation_heading_error_from_current
 geometry_foundation_max_reachable_turn
 geometry_foundation_reachable_within_horizon
 geometry_foundation_turn_lag_penalty
+geometry_foundation_enemy_intent_enabled
+geometry_foundation_enemy_wang_blend
+geometry_foundation_enemy_head_intercept_risk
+geometry_foundation_enemy_head_intercept_penalty
+geometry_foundation_enemy_head_intercept_count
+geometry_foundation_enemy_head_closing_count
+geometry_foundation_max_enemy_turn_intent_angle
+geometry_foundation_enemy_prediction_source
+geometry_foundation_pressure_escape_bucket
+geometry_foundation_selected_escape_bucket
+geometry_foundation_pressure_escape_score
+geometry_foundation_near_term_body_clearance_delta
+geometry_foundation_near_term_total_clearance_delta
+geometry_foundation_body_escape_candidate_count
+geometry_foundation_strong_escape_candidate_count
 geometry_foundation_reachable_candidate_count
 geometry_foundation_reachability_limited
 geometry_foundation_least_bad_reachability_used
@@ -305,6 +320,12 @@ The geometry foundation boost fields are scalar recording diagnostics. They
 show selected candidate boost intent, boost-safety allowance/reason, final
 Action boost, and denial reason without changing boost policy or heading
 authority.
+
+Enemy intent fields are derived from `ang`, `wang`, and `sp`; the browser does
+not expose raw enemy `vx` / `vy`. The default wanted-heading blend is
+`ENEMY_WANG_BLEND = 0.3`. Pressure escape fields report near-term body/total
+clearance expansion buckets used by the active geometry foundation under
+caution/danger body pressure. Boost behavior is unchanged.
 
 Compact `geometry_foundation_top_candidates` records are capped and include:
 
@@ -345,6 +366,16 @@ max_reachable_turn
 reachable_within_horizon
 turn_lag_penalty
 turn_lag_pressure
+enemy_head_intercept_risk
+enemy_head_intercept_penalty
+enemy_head_intercept_count
+enemy_head_closing_count
+max_enemy_turn_intent_angle
+enemy_prediction_source
+pressure_escape_bucket
+pressure_escape_score
+near_term_body_clearance_delta
+near_term_total_clearance_delta
 ```
 
 `v0.33.0-geometry-foundation-effective-clearance` includes the current head

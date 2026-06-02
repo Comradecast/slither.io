@@ -36,15 +36,16 @@ def _body(x, y, *, radius=6.0, scale=None, snake_id=2):
     )
 
 
-def _head(x, y, *, radius=6.0, scale=None, snake_id=2):
+def _head(x, y, *, radius=6.0, scale=None, snake_id=2, heading=0.0, wanted_heading=None, speed=10.0):
     return PerceivedSnake(
         id=snake_id,
         head=Vector2(x, y),
         mass=10.0,
         distance=math.hypot(x, y),
         radius=radius,
-        heading=0.0,
-        speed=10.0,
+        heading=heading,
+        wanted_heading=wanted_heading,
+        speed=speed,
         scale=scale,
     )
 
@@ -58,6 +59,29 @@ def test_scale_aware_width_uses_scale_when_available_and_falls_back():
     assert scaled_radius == pytest.approx(29.0)
     assert scaled_radius > fallback_radius
     assert fallback_radius == pytest.approx(6.0)
+
+
+def test_head_disk_derives_current_velocity_from_heading_and_speed():
+    analyzer = LiveGeometryAnalyzer()
+    state = _state(snakes=[_head(100.0, 0.0, heading=0.0, speed=42.0)])
+
+    head = analyzer.head_disks(state)[0]
+
+    assert head.current_velocity_x == pytest.approx(42.0)
+    assert head.current_velocity_y == pytest.approx(0.0)
+
+
+def test_head_disk_derives_intended_velocity_from_wang_blend():
+    analyzer = LiveGeometryAnalyzer()
+    state = _state(snakes=[_head(100.0, 0.0, heading=0.0, wanted_heading=math.pi / 2, speed=40.0)])
+
+    head = analyzer.head_disks(state)[0]
+
+    assert head.prediction_heading == pytest.approx(math.pi / 2 * 0.3)
+    assert head.prediction_heading != pytest.approx(0.0)
+    assert head.prediction_heading != pytest.approx(math.pi / 2)
+    assert head.intended_velocity_x == pytest.approx(math.cos(math.pi / 2 * 0.3) * 40.0)
+    assert head.intended_velocity_y == pytest.approx(math.sin(math.pi / 2 * 0.3) * 40.0)
 
 
 def test_angular_occupancy_blocks_forward_but_not_behind_sector():

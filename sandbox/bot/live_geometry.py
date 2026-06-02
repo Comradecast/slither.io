@@ -42,6 +42,13 @@ class HeadDisk:
     speed: float
     velocity_x: float | None = None
     velocity_y: float | None = None
+    current_velocity_x: float | None = None
+    current_velocity_y: float | None = None
+    intended_velocity_x: float | None = None
+    intended_velocity_y: float | None = None
+    turn_intent_angle: float = 0.0
+    turn_intent_direction: int = 0
+    prediction_heading: float | None = None
     kind: str = "head"
 
 
@@ -335,6 +342,16 @@ class LiveGeometryAnalyzer:
             )
             velocity_x = enemy.velocity.x if enemy.velocity is not None else None
             velocity_y = enemy.velocity.y if enemy.velocity is not None else None
+            speed = max(1.0, enemy.speed)
+            current_velocity_x = math.cos(enemy.heading) * speed
+            current_velocity_y = math.sin(enemy.heading) * speed
+            wanted_heading = enemy.heading if enemy.wanted_heading is None else enemy.wanted_heading
+            turn_delta = self.normalize_angle(wanted_heading - enemy.heading)
+            prediction_heading = self.normalize_angle(
+                enemy.heading + turn_delta * Config.ENEMY_WANG_BLEND
+            )
+            intended_velocity_x = math.cos(prediction_heading) * speed
+            intended_velocity_y = math.sin(prediction_heading) * speed
             heads.append(HeadDisk(
                 snake_id=enemy.id,
                 x=enemy.head.x,
@@ -342,9 +359,16 @@ class LiveGeometryAnalyzer:
                 radius=radius,
                 heading=enemy.heading,
                 wanted_heading=enemy.wanted_heading,
-                speed=max(1.0, enemy.speed),
+                speed=speed,
                 velocity_x=velocity_x,
                 velocity_y=velocity_y,
+                current_velocity_x=current_velocity_x,
+                current_velocity_y=current_velocity_y,
+                intended_velocity_x=intended_velocity_x,
+                intended_velocity_y=intended_velocity_y,
+                turn_intent_angle=abs(turn_delta),
+                turn_intent_direction=0 if turn_delta == 0.0 else (1 if turn_delta > 0.0 else -1),
+                prediction_heading=prediction_heading,
             ))
         return tuple(heads)
 
@@ -857,7 +881,10 @@ class LiveGeometryAnalyzer:
     ) -> float | None:
         values = []
         for head in heads:
-            if head.velocity_x is not None and head.velocity_y is not None:
+            if head.intended_velocity_x is not None and head.intended_velocity_y is not None:
+                head_x = head.x + head.intended_velocity_x * elapsed
+                head_y = head.y + head.intended_velocity_y * elapsed
+            elif head.velocity_x is not None and head.velocity_y is not None:
                 head_x = head.x + head.velocity_x * elapsed
                 head_y = head.y + head.velocity_y * elapsed
             else:

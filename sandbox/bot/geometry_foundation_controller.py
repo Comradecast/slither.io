@@ -61,6 +61,16 @@ class TrajectoryCandidate:
     reachable_within_horizon: bool | None = None
     turn_lag_penalty: float = 0.0
     turn_lag_pressure: str | None = None
+    enemy_head_intercept_risk: float = 0.0
+    enemy_head_intercept_penalty: float = 0.0
+    enemy_head_intercept_count: int = 0
+    enemy_head_closing_count: int = 0
+    max_enemy_turn_intent_angle: float = 0.0
+    enemy_prediction_source: str | None = None
+    pressure_escape_bucket: str = "flat"
+    pressure_escape_score: float = 0.0
+    near_term_body_clearance_delta: float | None = None
+    near_term_total_clearance_delta: float | None = None
 
 
 @dataclass(frozen=True)
@@ -137,6 +147,15 @@ class GeometryFoundationController:
     W_TURN_LAG_CAUTION = 900.0
     W_TURN_LAG_DANGER = 2600.0
     W_TURN_LAG_COLLISION = 4200.0
+    W_ENEMY_HEAD_INTERCEPT = 1800.0
+    W_PRESSURE_ESCAPE_CAUTION = 950.0
+    W_PRESSURE_ESCAPE_DANGER = 2600.0
+    W_PRESSURE_ESCAPE_COLLISION = 3400.0
+    NEAR_TERM_FLAT_DELTA = 4.0
+    NEAR_TERM_STRONG_ESCAPE_DELTA = 18.0
+    ENEMY_INTENT_LOOKAHEAD_TIME = 0.5
+    ENEMY_INTENT_SAFETY_MARGIN = 18.0
+    ENEMY_TURN_UNCERTAINTY_MARGIN = 28.0
 
     def __init__(
         self,
@@ -400,6 +419,16 @@ class GeometryFoundationController:
                 boost_denial_reason = "boost_safety_rejected"
             else:
                 boost_denial_reason = "no_boost_requested"
+        body_escape_candidate_count = sum(
+            1
+            for candidate in decision.top_candidates
+            if candidate.pressure_escape_bucket in {"improving", "strong_escape"}
+        )
+        strong_escape_candidate_count = sum(
+            1
+            for candidate in decision.top_candidates
+            if candidate.pressure_escape_bucket == "strong_escape"
+        )
         return {
             "controller_architecture": "geometry_foundation",
             "geometry_foundation_enabled": True,
@@ -451,6 +480,21 @@ class GeometryFoundationController:
             "geometry_foundation_max_reachable_turn": selected.max_reachable_turn,
             "geometry_foundation_reachable_within_horizon": selected.reachable_within_horizon,
             "geometry_foundation_turn_lag_penalty": selected.turn_lag_penalty,
+            "geometry_foundation_enemy_intent_enabled": True,
+            "geometry_foundation_enemy_wang_blend": Config.ENEMY_WANG_BLEND,
+            "geometry_foundation_enemy_head_intercept_risk": selected.enemy_head_intercept_risk,
+            "geometry_foundation_enemy_head_intercept_penalty": selected.enemy_head_intercept_penalty,
+            "geometry_foundation_enemy_head_intercept_count": selected.enemy_head_intercept_count,
+            "geometry_foundation_enemy_head_closing_count": selected.enemy_head_closing_count,
+            "geometry_foundation_max_enemy_turn_intent_angle": selected.max_enemy_turn_intent_angle,
+            "geometry_foundation_enemy_prediction_source": selected.enemy_prediction_source,
+            "geometry_foundation_pressure_escape_bucket": selected.pressure_escape_bucket,
+            "geometry_foundation_selected_escape_bucket": selected.pressure_escape_bucket,
+            "geometry_foundation_pressure_escape_score": selected.pressure_escape_score,
+            "geometry_foundation_near_term_body_clearance_delta": selected.near_term_body_clearance_delta,
+            "geometry_foundation_near_term_total_clearance_delta": selected.near_term_total_clearance_delta,
+            "geometry_foundation_body_escape_candidate_count": body_escape_candidate_count,
+            "geometry_foundation_strong_escape_candidate_count": strong_escape_candidate_count,
             "geometry_foundation_reachable_candidate_count": decision.reachable_candidate_count,
             "geometry_foundation_reachability_limited": decision.reachability_limited,
             "geometry_foundation_least_bad_reachability_used": decision.least_bad_reachability_used,
@@ -519,6 +563,16 @@ class GeometryFoundationController:
             "turn_cost_score": candidate.turn_cost_score,
             "total_score": candidate.total_score,
             "rejection_reason": candidate.rejection_reason,
+            "enemy_head_intercept_risk": candidate.enemy_head_intercept_risk,
+            "enemy_head_intercept_penalty": candidate.enemy_head_intercept_penalty,
+            "enemy_head_intercept_count": candidate.enemy_head_intercept_count,
+            "enemy_head_closing_count": candidate.enemy_head_closing_count,
+            "max_enemy_turn_intent_angle": candidate.max_enemy_turn_intent_angle,
+            "enemy_prediction_source": candidate.enemy_prediction_source,
+            "pressure_escape_bucket": candidate.pressure_escape_bucket,
+            "pressure_escape_score": candidate.pressure_escape_score,
+            "near_term_body_clearance_delta": candidate.near_term_body_clearance_delta,
+            "near_term_total_clearance_delta": candidate.near_term_total_clearance_delta,
         }
 
     def _trajectory_candidate(
@@ -567,6 +621,16 @@ class GeometryFoundationController:
             self._clearance_pressure_level(min_body, min_head),
         )
         survival_score -= reachability["turn_lag_penalty"]
+        enemy_intent = self._enemy_head_intercept_metrics(perception_state, samples, candidate.heading)
+        survival_score -= enemy_intent["penalty"]
+        pressure_bucket = self._pressure_escape_metrics(
+            samples,
+            pressure_level=self._clearance_pressure_level(min_body, min_head),
+            effective_source=effective["source"],
+            reachable=reachability["reachable"],
+            enemy_head_intercept_risk=enemy_intent["risk"],
+        )
+        survival_score += pressure_bucket["score"]
         intent_score = self._intent_score(perception_state, intent, candidate)
         turn_cost_score = -abs(
             LiveGeometryAnalyzer.normalize_angle(candidate.heading - reachability["movement_heading"])
@@ -619,7 +683,211 @@ class GeometryFoundationController:
             reachable_within_horizon=reachability["reachable"],
             turn_lag_penalty=reachability["turn_lag_penalty"],
             turn_lag_pressure=reachability["turn_lag_pressure"],
+            enemy_head_intercept_risk=enemy_intent["risk"],
+            enemy_head_intercept_penalty=enemy_intent["penalty"],
+            enemy_head_intercept_count=enemy_intent["intercept_count"],
+            enemy_head_closing_count=enemy_intent["closing_count"],
+            max_enemy_turn_intent_angle=enemy_intent["max_turn_intent_angle"],
+            enemy_prediction_source=enemy_intent["prediction_source"],
+            pressure_escape_bucket=pressure_bucket["bucket"],
+            pressure_escape_score=pressure_bucket["score"],
+            near_term_body_clearance_delta=pressure_bucket["body_delta"],
+            near_term_total_clearance_delta=pressure_bucket["total_delta"],
         )
+
+    @classmethod
+    def enemy_intent_features(cls, perception_state, enemy) -> dict[str, object]:
+        speed = max(0.0, float(enemy.speed))
+        heading = LiveGeometryAnalyzer.normalize_angle(float(enemy.heading))
+        wanted_heading = heading if enemy.wanted_heading is None else float(enemy.wanted_heading)
+        turn_delta = LiveGeometryAnalyzer.normalize_angle(wanted_heading - heading)
+        prediction_heading = LiveGeometryAnalyzer.normalize_angle(
+            heading + turn_delta * Config.ENEMY_WANG_BLEND
+        )
+        current_velocity_x = math.cos(heading) * speed
+        current_velocity_y = math.sin(heading) * speed
+        intended_velocity_x = math.cos(prediction_heading) * speed
+        intended_velocity_y = math.sin(prediction_heading) * speed
+        self_velocity_x = math.cos(perception_state.my_angle) * max(0.0, perception_state.my_speed)
+        self_velocity_y = math.sin(perception_state.my_angle) * max(0.0, perception_state.my_speed)
+        relative_velocity_x = intended_velocity_x - self_velocity_x
+        relative_velocity_y = intended_velocity_y - self_velocity_y
+        relative_speed = math.hypot(relative_velocity_x, relative_velocity_y)
+        danger_radius = (
+            perception_state.my_radius
+            + enemy.radius
+            + cls.ENEMY_INTENT_SAFETY_MARGIN
+            + relative_speed * cls.ENEMY_INTENT_LOOKAHEAD_TIME
+            + abs(turn_delta) * cls.ENEMY_TURN_UNCERTAINTY_MARGIN
+        )
+        return {
+            "enemy_current_velocity_x": current_velocity_x,
+            "enemy_current_velocity_y": current_velocity_y,
+            "enemy_intended_velocity_x": intended_velocity_x,
+            "enemy_intended_velocity_y": intended_velocity_y,
+            "enemy_turn_intent_angle": abs(turn_delta),
+            "enemy_turn_intent_direction": 0 if turn_delta == 0.0 else (1 if turn_delta > 0.0 else -1),
+            "enemy_prediction_heading": prediction_heading,
+            "enemy_relative_speed_to_self": relative_speed,
+            "enemy_head_dynamic_danger_radius": danger_radius,
+            "enemy_prediction_source": "ang_wang_speed",
+        }
+
+    def _enemy_head_intercept_metrics(
+        self,
+        perception_state,
+        samples: tuple[TrajectorySample, ...],
+        candidate_heading: float,
+    ) -> dict[str, object]:
+        if not perception_state.visible_snakes or not samples:
+            return {
+                "risk": 0.0,
+                "penalty": 0.0,
+                "intercept_count": 0,
+                "closing_count": 0,
+                "max_turn_intent_angle": 0.0,
+                "prediction_source": None,
+            }
+        max_risk = 0.0
+        intercept_count = 0
+        closing_count = 0
+        max_turn_intent_angle = 0.0
+        for enemy in perception_state.visible_snakes:
+            features = self.enemy_intent_features(perception_state, enemy)
+            max_turn_intent_angle = max(
+                max_turn_intent_angle,
+                float(features["enemy_turn_intent_angle"]),
+            )
+            enemy_vx = float(features["enemy_intended_velocity_x"])
+            enemy_vy = float(features["enemy_intended_velocity_y"])
+            danger_radius = float(features["enemy_head_dynamic_danger_radius"])
+            initial_rel_x = enemy.head.x - perception_state.my_head.x
+            initial_rel_y = enemy.head.y - perception_state.my_head.y
+            self_vx = math.cos(candidate_heading) * max(0.0, perception_state.my_speed)
+            self_vy = math.sin(candidate_heading) * max(0.0, perception_state.my_speed)
+            relative_vx = enemy_vx - self_vx
+            relative_vy = enemy_vy - self_vy
+            closing = initial_rel_x * relative_vx + initial_rel_y * relative_vy < 0.0
+            if closing:
+                closing_count += 1
+            enemy_risk = 0.0
+            for sample in samples:
+                enemy_x = enemy.head.x + enemy_vx * sample.elapsed
+                enemy_y = enemy.head.y + enemy_vy * sample.elapsed
+                clearance = math.hypot(enemy_x - sample.x, enemy_y - sample.y) - danger_radius
+                if clearance < 0.0:
+                    enemy_risk = max(enemy_risk, min(3.0, -clearance / max(1.0, danger_radius)))
+            if enemy_risk > 0.0:
+                enemy_risk *= 1.35 if closing else 0.35
+                intercept_count += 1
+                max_risk = max(max_risk, enemy_risk)
+        return {
+            "risk": max_risk,
+            "penalty": max_risk * self.W_ENEMY_HEAD_INTERCEPT,
+            "intercept_count": intercept_count,
+            "closing_count": closing_count,
+            "max_turn_intent_angle": max_turn_intent_angle,
+            "prediction_source": "ang_wang_speed",
+        }
+
+    def _pressure_escape_metrics(
+        self,
+        samples: tuple[TrajectorySample, ...],
+        *,
+        pressure_level: str,
+        effective_source: object,
+        reachable: bool | None,
+        enemy_head_intercept_risk: float,
+    ) -> dict[str, object]:
+        body_delta = self._near_term_delta(samples, "body_clearance")
+        total_delta = self._near_term_delta(samples, "min_clearance")
+        bucket = self._pressure_escape_bucket(
+            body_delta,
+            total_delta,
+            reachable=reachable,
+            enemy_head_intercept_risk=enemy_head_intercept_risk,
+        )
+        score = 0.0
+        if pressure_level in {"caution", "danger", "collision"} and self._body_pressure_source(effective_source):
+            bucket_value = {
+                "worsening": -1.2,
+                "flat": -0.25,
+                "improving": 0.55,
+                "strong_escape": 1.15,
+            }[bucket]
+            pressure_weight = {
+                "caution": self.W_PRESSURE_ESCAPE_CAUTION,
+                "danger": self.W_PRESSURE_ESCAPE_DANGER,
+                "collision": self.W_PRESSURE_ESCAPE_COLLISION,
+            }.get(pressure_level, 0.0)
+            score = bucket_value * pressure_weight
+            if pressure_level in {"danger", "collision"} and bucket in {"flat", "worsening"}:
+                score -= pressure_weight * 0.75
+        return {
+            "bucket": bucket,
+            "score": score,
+            "body_delta": body_delta,
+            "total_delta": total_delta,
+        }
+
+    @classmethod
+    def _pressure_escape_bucket(
+        cls,
+        body_delta: float | None,
+        total_delta: float | None,
+        *,
+        reachable: bool | None,
+        enemy_head_intercept_risk: float,
+    ) -> str:
+        deltas = [
+            float(value)
+            for value in (body_delta, total_delta)
+            if isinstance(value, (int, float)) and math.isfinite(float(value))
+        ]
+        if not deltas:
+            return "flat"
+        near_term = min(deltas)
+        best = max(deltas)
+        if near_term < -cls.NEAR_TERM_FLAT_DELTA:
+            return "worsening"
+        if (
+            reachable is True
+            and near_term >= cls.NEAR_TERM_STRONG_ESCAPE_DELTA
+            and enemy_head_intercept_risk < 0.5
+        ):
+            return "strong_escape"
+        if best > cls.NEAR_TERM_FLAT_DELTA:
+            return "improving"
+        return "flat"
+
+    @staticmethod
+    def _near_term_delta(samples: tuple[TrajectorySample, ...], attr: str) -> float | None:
+        if len(samples) < 2:
+            return None
+        current = getattr(samples[0], attr)
+        if not isinstance(current, (int, float)):
+            return None
+        future_values = [
+            getattr(sample, attr)
+            for sample in samples[1:3]
+            if isinstance(getattr(sample, attr), (int, float))
+        ]
+        if not future_values:
+            return None
+        return max(future_values) - float(current)
+
+    @staticmethod
+    def _body_pressure_source(source: object) -> bool:
+        return isinstance(source, str) and "body" in source
+
+    @staticmethod
+    def _pressure_escape_bucket_rank(bucket: str) -> int:
+        return {
+            "worsening": 0,
+            "flat": 1,
+            "improving": 2,
+            "strong_escape": 3,
+        }.get(bucket, 1)
 
     def _intent_score(self, perception_state, intent: IntentContext, candidate: CandidateGeometry) -> float:
         if intent.kind in {"survive", "recover"}:
@@ -661,11 +929,14 @@ class GeometryFoundationController:
             return "boundary_suicide"
         return None
 
-    def _least_bad_sort_key(self, candidate: TrajectoryCandidate) -> tuple[float, float, float, float, float, float, float]:
+    def _least_bad_sort_key(self, candidate: TrajectoryCandidate) -> tuple[float, float, float, float, float, float, float, float, float, float]:
         return (
             -self._finite_or_default(candidate.min_total_clearance, -9999.0),
             candidate.reachable_within_horizon is False,
             candidate.turn_lag_penalty,
+            -self._pressure_escape_bucket_rank(candidate.pressure_escape_bucket),
+            -self._finite_or_default(candidate.near_term_body_clearance_delta, -9999.0),
+            -self._finite_or_default(candidate.near_term_total_clearance_delta, -9999.0),
             -self._finite_or_default(candidate.clearance_trend, -9999.0),
             -self._finite_or_default(candidate.min_body_clearance, -9999.0),
             -self._finite_or_default(candidate.min_head_clearance, -9999.0),

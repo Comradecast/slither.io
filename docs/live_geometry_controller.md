@@ -91,7 +91,8 @@ The current telemetry slice computes:
 - 32-ray radar scan up to a fixed local distance for diagnostics
 - body capsules between sampled body points, with point-capsule fallback for
   each sampled point
-- projected enemy head disks using captured velocity when available
+- projected enemy head disks using intended velocity derived from `ang`, `wang`,
+  and `sp`; the browser does not expose raw enemy `vx` / `vy`
 - turn-limited swept candidate trajectory samples at t0, t+1, t+3, t+6, and t+10
 - optional observed movement heading as the swept trajectory start heading
 - candidate-specific swept body/head/boundary/min clearance
@@ -130,6 +131,18 @@ available for short-horizon swept projection and turn-lag scoring. Candidate
 headings are still sampled broadly, but pressure frames add nearby reachable
 headings around the movement/current heading, penalize unreachable escapes, and
 avoid non-material heading flips relative to the prior geometry selection.
+
+Enemy head projection now derives current velocity from `sp * [cos(ang),
+sin(ang)]` and intended velocity from `sp * [cos(blend_angle(ang, wang, 0.3)),
+sin(blend_angle(ang, wang, 0.3))]`. The active foundation also scores enemy
+head intercept risk with a dynamic danger radius based on scale/radius,
+relative speed, lookahead, and turn-intent uncertainty.
+
+Pressure escape buckets classify near-term body/total clearance deltas as
+`worsening`, `flat`, `improving`, or `strong_escape`. Under caution/danger body
+pressure these buckets bias active geometry scoring toward reachable candidates
+that expand clearance immediately. Safe-pressure frames keep normal scoring.
+Boost policy is unchanged.
 
 ## Telemetry Fields
 
@@ -249,6 +262,21 @@ geometry_foundation_heading_error_from_current
 geometry_foundation_max_reachable_turn
 geometry_foundation_reachable_within_horizon
 geometry_foundation_turn_lag_penalty
+geometry_foundation_enemy_intent_enabled
+geometry_foundation_enemy_wang_blend
+geometry_foundation_enemy_head_intercept_risk
+geometry_foundation_enemy_head_intercept_penalty
+geometry_foundation_enemy_head_intercept_count
+geometry_foundation_enemy_head_closing_count
+geometry_foundation_max_enemy_turn_intent_angle
+geometry_foundation_enemy_prediction_source
+geometry_foundation_pressure_escape_bucket
+geometry_foundation_selected_escape_bucket
+geometry_foundation_pressure_escape_score
+geometry_foundation_near_term_body_clearance_delta
+geometry_foundation_near_term_total_clearance_delta
+geometry_foundation_body_escape_candidate_count
+geometry_foundation_strong_escape_candidate_count
 geometry_foundation_reachable_candidate_count
 geometry_foundation_reachability_limited
 geometry_foundation_least_bad_reachability_used

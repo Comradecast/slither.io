@@ -668,6 +668,21 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
             "geometry_foundation_max_reachable_turn": 0.6,
             "geometry_foundation_reachable_within_horizon": True,
             "geometry_foundation_turn_lag_penalty": 0.0,
+            "geometry_foundation_enemy_intent_enabled": True,
+            "geometry_foundation_enemy_wang_blend": 0.3,
+            "geometry_foundation_enemy_head_intercept_risk": 0.75,
+            "geometry_foundation_enemy_head_intercept_penalty": 1350.0,
+            "geometry_foundation_enemy_head_intercept_count": 1,
+            "geometry_foundation_enemy_head_closing_count": 1,
+            "geometry_foundation_max_enemy_turn_intent_angle": 0.4,
+            "geometry_foundation_enemy_prediction_source": "ang_wang_speed",
+            "geometry_foundation_pressure_escape_bucket": "strong_escape",
+            "geometry_foundation_selected_escape_bucket": "strong_escape",
+            "geometry_foundation_pressure_escape_score": 2990.0,
+            "geometry_foundation_near_term_body_clearance_delta": 32.0,
+            "geometry_foundation_near_term_total_clearance_delta": 24.0,
+            "geometry_foundation_body_escape_candidate_count": 3,
+            "geometry_foundation_strong_escape_candidate_count": 2,
             "geometry_foundation_reachable_candidate_count": 3,
             "geometry_foundation_reachability_limited": True,
             "geometry_foundation_least_bad_reachability_used": False,
@@ -726,6 +741,10 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
                     "reachable_within_horizon": True,
                     "turn_lag_penalty": 0.0,
                     "turn_lag_pressure": "safe",
+                    "enemy_head_intercept_risk": 0.75,
+                    "pressure_escape_bucket": "strong_escape",
+                    "near_term_body_clearance_delta": 32.0,
+                    "near_term_total_clearance_delta": 24.0,
                     "survival_score": 820.0,
                     "intent_score": 40.0,
                     "turn_cost_score": -10.0,
@@ -896,6 +915,21 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["geometry_foundation_max_reachable_turn"] == 0.6
     assert record["geometry_foundation_reachable_within_horizon"] is True
     assert record["geometry_foundation_turn_lag_penalty"] == 0.0
+    assert record["geometry_foundation_enemy_intent_enabled"] is True
+    assert record["geometry_foundation_enemy_wang_blend"] == 0.3
+    assert record["geometry_foundation_enemy_head_intercept_risk"] == 0.75
+    assert record["geometry_foundation_enemy_head_intercept_penalty"] == 1350.0
+    assert record["geometry_foundation_enemy_head_intercept_count"] == 1
+    assert record["geometry_foundation_enemy_head_closing_count"] == 1
+    assert record["geometry_foundation_max_enemy_turn_intent_angle"] == 0.4
+    assert record["geometry_foundation_enemy_prediction_source"] == "ang_wang_speed"
+    assert record["geometry_foundation_pressure_escape_bucket"] == "strong_escape"
+    assert record["geometry_foundation_selected_escape_bucket"] == "strong_escape"
+    assert record["geometry_foundation_pressure_escape_score"] == 2990.0
+    assert record["geometry_foundation_near_term_body_clearance_delta"] == 32.0
+    assert record["geometry_foundation_near_term_total_clearance_delta"] == 24.0
+    assert record["geometry_foundation_body_escape_candidate_count"] == 3
+    assert record["geometry_foundation_strong_escape_candidate_count"] == 2
     assert record["geometry_foundation_reachable_candidate_count"] == 3
     assert record["geometry_foundation_reachability_limited"] is True
     assert record["geometry_foundation_least_bad_reachability_used"] is False
@@ -926,6 +960,9 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["geometry_foundation_top_candidates"][0]["effective_clearance_source"] == "legacy_body"
     assert record["geometry_foundation_top_candidates"][0]["reachable_within_horizon"] is True
     assert record["geometry_foundation_top_candidates"][0]["turn_lag_pressure"] == "safe"
+    assert record["geometry_foundation_top_candidates"][0]["enemy_head_intercept_risk"] == 0.75
+    assert record["geometry_foundation_top_candidates"][0]["pressure_escape_bucket"] == "strong_escape"
+    assert record["geometry_foundation_top_candidates"][0]["near_term_body_clearance_delta"] == 32.0
     assert record["requested_heading_risk"] == 1.5
     assert record["final_heading_risk"] == 0.25
     assert record["fallback_materially_safer"] is False

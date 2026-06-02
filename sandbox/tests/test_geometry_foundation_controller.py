@@ -11,6 +11,7 @@ from sandbox.bot.geometry_foundation_controller import (
     TrajectoryCandidate,
 )
 from sandbox.bot.live_geometry import CandidateGeometry, LiveGeometryAnalysis, OpenArc
+from sandbox.bot.live_geometry import TrajectorySample
 from sandbox.bot.perception import PerceivedObstacle, PerceivedSnake, PerceptionState
 from sandbox.bot.safety_gate import BoostSafetyResult
 from sandbox.bot.strategy import StrategyMode, StrategyResult
@@ -143,6 +144,33 @@ def _trajectory_candidate(*, boost=False, heading=0.0):
     )
 
 
+def _sample(frame, elapsed, x, y, *, body=100.0, head=100.0, boundary=1000.0):
+    return TrajectorySample(
+        frame=frame,
+        elapsed=elapsed,
+        x=x,
+        y=y,
+        heading=0.0,
+        body_clearance=body,
+        head_clearance=head,
+        boundary_clearance=boundary,
+        min_clearance=min(body, head, boundary),
+    )
+
+
+def _enemy_head(x, y, *, heading=0.0, wanted_heading=None, speed=100.0, radius=6.0):
+    return PerceivedSnake(
+        id=2,
+        head=Vector2(x, y),
+        mass=10.0,
+        distance=math.hypot(x, y),
+        radius=radius,
+        heading=heading,
+        wanted_heading=wanted_heading,
+        speed=speed,
+    )
+
+
 def _geometry_decision(candidate):
     return GeometryDecision(
         heading=candidate.heading,
@@ -157,6 +185,132 @@ def _geometry_decision(candidate):
         turn_cost_score=candidate.turn_cost_score,
         total_score=candidate.total_score,
     )
+
+
+def test_enemy_intent_features_derive_current_velocity_from_ang_sp():
+    state = _perception_state(snakes=[_enemy_head(100.0, 0.0, heading=0.0, speed=42.0)])
+
+    features = GeometryFoundationController.enemy_intent_features(state, state.visible_snakes[0])
+
+    assert features["enemy_current_velocity_x"] == pytest.approx(42.0)
+    assert features["enemy_current_velocity_y"] == pytest.approx(0.0)
+
+
+def test_enemy_intent_features_derive_intended_velocity_from_wang_blend():
+    state = _perception_state(
+        snakes=[_enemy_head(100.0, 0.0, heading=0.0, wanted_heading=math.pi / 2, speed=40.0)]
+    )
+
+    features = GeometryFoundationController.enemy_intent_features(state, state.visible_snakes[0])
+
+    expected_heading = math.pi / 2 * Config.ENEMY_WANG_BLEND
+    assert features["enemy_prediction_heading"] == pytest.approx(expected_heading)
+    assert features["enemy_prediction_heading"] != pytest.approx(0.0)
+    assert features["enemy_prediction_heading"] != pytest.approx(math.pi / 2)
+    assert features["enemy_intended_velocity_x"] == pytest.approx(math.cos(expected_heading) * 40.0)
+    assert features["enemy_intended_velocity_y"] == pytest.approx(math.sin(expected_heading) * 40.0)
+    assert features["enemy_turn_intent_direction"] == 1
+
+
+def test_enemy_head_intercept_risk_penalizes_converging_candidate_more_than_away():
+    controller = GeometryFoundationController()
+    samples = (
+        _sample(0, 0.0, 0.0, 0.0),
+        _sample(10, 0.5, 50.0, 0.0),
+    )
+    converging = _perception_state(
+        snakes=[_enemy_head(100.0, 0.0, heading=math.pi, speed=100.0)],
+    )
+    moving_away = _perception_state(
+        snakes=[_enemy_head(100.0, 0.0, heading=0.0, speed=100.0)],
+    )
+
+    converging_metrics = controller._enemy_head_intercept_metrics(converging, samples, 0.0)
+    away_metrics = controller._enemy_head_intercept_metrics(moving_away, samples, 0.0)
+
+    assert converging_metrics["risk"] > 0.0
+    assert converging_metrics["penalty"] > 0.0
+    assert converging_metrics["intercept_count"] == 1
+    assert converging_metrics["closing_count"] == 1
+    assert away_metrics["risk"] < converging_metrics["risk"]
+    assert away_metrics["penalty"] < converging_metrics["penalty"]
+
+
+def test_pressure_escape_bucket_classifies_near_term_clearance():
+    controller = GeometryFoundationController()
+
+    assert controller._pressure_escape_bucket(-6.0, 0.0, reachable=True, enemy_head_intercept_risk=0.0) == "worsening"
+    assert controller._pressure_escape_bucket(1.0, 2.0, reachable=True, enemy_head_intercept_risk=0.0) == "flat"
+    assert controller._pressure_escape_bucket(8.0, 2.0, reachable=True, enemy_head_intercept_risk=0.0) == "improving"
+    assert controller._pressure_escape_bucket(22.0, 20.0, reachable=True, enemy_head_intercept_risk=0.0) == "strong_escape"
+
+
+def test_pressure_escape_score_prefers_strong_escape_under_danger_body_pressure():
+    controller = GeometryFoundationController()
+    state = _perception_state(obstacles=[PerceivedObstacle(Vector2(26.0, 0.0), 2, 26.0, 6.0)])
+    flat = controller._trajectory_candidate(
+        state,
+        IntentContext(kind="survive"),
+        _candidate_geometry(heading=0.0, body=24.0, head=100.0, trend=0.0),
+        (
+            _sample(0, 0.0, 0.0, 0.0, body=24.0),
+            _sample(1, 0.05, 1.0, 0.0, body=25.0),
+            _sample(3, 0.15, 3.0, 0.0, body=26.0),
+        ),
+        movement_heading=0.0,
+    )
+    strong = controller._trajectory_candidate(
+        state,
+        IntentContext(kind="survive"),
+        _candidate_geometry(heading=math.pi / 2, body=24.0, head=100.0, trend=0.0),
+        (
+            _sample(0, 0.0, 0.0, 0.0, body=24.0),
+            _sample(1, 0.05, 0.0, 1.0, body=50.0),
+            _sample(3, 0.15, 0.0, 3.0, body=58.0),
+        ),
+        movement_heading=math.pi / 2,
+    )
+
+    assert flat.pressure_escape_bucket == "flat"
+    assert strong.pressure_escape_bucket == "strong_escape"
+    assert strong.total_score > flat.total_score
+
+
+def test_safe_pressure_does_not_apply_pressure_escape_score():
+    controller = GeometryFoundationController()
+    metrics = controller._pressure_escape_metrics(
+        (
+            _sample(0, 0.0, 0.0, 0.0, body=100.0, head=200.0),
+            _sample(1, 0.05, 1.0, 0.0, body=140.0, head=200.0),
+        ),
+        pressure_level="safe",
+        effective_source="legacy_body",
+        reachable=True,
+        enemy_head_intercept_risk=0.0,
+    )
+
+    assert metrics["bucket"] == "strong_escape"
+    assert metrics["score"] == 0.0
+
+
+def test_no_safe_ordering_uses_escape_bucket_after_clearance_and_reachability():
+    controller = GeometryFoundationController()
+    weak = _trajectory_candidate(heading=0.0)
+    strong = _trajectory_candidate(heading=math.pi / 2)
+    weak = TrajectoryCandidate(
+        **{**weak.__dict__, "min_total_clearance": -10.0, "pressure_escape_bucket": "flat"}
+    )
+    strong = TrajectoryCandidate(
+        **{
+            **strong.__dict__,
+            "min_total_clearance": -10.0,
+            "pressure_escape_bucket": "strong_escape",
+            "near_term_body_clearance_delta": 30.0,
+            "near_term_total_clearance_delta": 25.0,
+        }
+    )
+
+    assert sorted([weak, strong], key=controller._least_bad_sort_key)[0] is strong
 
 
 class _FixedHeadingController(GeometryFoundationController):

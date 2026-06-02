@@ -96,6 +96,12 @@ def test_geometry_foundation_last_decision_includes_boost_telemetry_fields():
     assert decision["geometry_foundation_final_boost"] is action.boost
     assert decision["geometry_foundation_boost_denied"] is False
     assert decision["geometry_foundation_boost_denial_reason"] is None
+    assert decision["geometry_foundation_enemy_intent_enabled"] is True
+    assert decision["geometry_foundation_enemy_wang_blend"] == pytest.approx(Config.ENEMY_WANG_BLEND)
+    assert "geometry_foundation_enemy_head_intercept_risk" in decision
+    assert "geometry_foundation_pressure_escape_bucket" in decision
+    assert "geometry_foundation_near_term_body_clearance_delta" in decision
+    assert "geometry_foundation_body_escape_candidate_count" in decision
     assert decision["requested_boost"] is False
     assert decision["final_boost"] is False
 
