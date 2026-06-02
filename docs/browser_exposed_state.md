@@ -63,6 +63,10 @@ The fields in this section are the current bridge contract, not necessarily the 
 | `my_snake_id` | Current | Explicit browser snake id for the player object when present, or the last known id on a terminal death packet. |
 | `session_event_type` | Current | Explicit scalar session transition type, such as `death`; `null` on normal frames. |
 | `session_state_reason` | Current | Optional scalar reason for a session-state packet, such as `player_not_alive`. |
+| `start_screen_visible` | Current | Explicit DOM-derived flag for visible start/login UI; used to diagnose page reset when snake globals look stale. |
+| `login_visible` | Current | DOM visibility for `#login`. |
+| `play_visible` | Current | DOM visibility for `#playh`. |
+| `lastscore_visible` | Current | DOM visibility for `#lastscore`. |
 | `recording_protocol_version` | Current | Top-level recording/session diagnostics protocol version, mirrored from `client_runtime`. |
 | `control` | Current | Bot enabled, recording enabled, and behavior mode. |
 | `session_event` | Optional current | Used for death events during recording. |
@@ -194,11 +198,13 @@ and extension disconnect does not unexpectedly finalize it.
 Every compact JSONL frame now preserves scalar browser/session/liveness
 diagnostics at top level: recording source/id/status, browser `playing`,
 `alive`, `dead`, `my_snake_present`, `my_snake_id`, session event type/reason,
-payload liveness/session-event presence flags, extension connection id, and
-recording protocol version. These fields are intentionally not hidden only in
-nested debug structures so failed live runs can show whether the browser
-reported a live snake, reported an explicit terminal state, omitted liveness, or
-disconnected before a terminal packet arrived.
+start-screen DOM visibility (`start_screen_visible`, `login_visible`,
+`play_visible`, `lastscore_visible`), payload liveness/session-event presence
+flags, extension connection id, and recording protocol version. These fields are
+intentionally not hidden only in nested debug structures so failed live runs can
+show whether the browser reported a live snake, reported an explicit terminal
+state, returned to the start screen while snake globals looked stale, omitted
+liveness, or disconnected before a terminal packet arrived.
 
 Geometry danger telemetry does not itself stop recordings. Fields such as
 collision-imminent, no-safe-candidate, negative clearance, or collision pressure

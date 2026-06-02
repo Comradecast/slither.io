@@ -587,6 +587,10 @@ def browser_liveness_diagnostics(data: dict[str, object]) -> dict[str, object]:
         "browser_payload_has_session_event": bool(
             isinstance(session_event, dict) or session_event_type is not None
         ),
+        "browser_start_screen_visible": _bool_or_none(data.get("start_screen_visible")),
+        "browser_login_visible": _bool_or_none(data.get("login_visible")),
+        "browser_play_visible": _bool_or_none(data.get("play_visible")),
+        "browser_lastscore_visible": _bool_or_none(data.get("lastscore_visible")),
         "extension_protocol_version": client_recording_protocol_version(data),
     }
 

@@ -323,8 +323,40 @@
         );
     }
 
+    function elementLooksVisible(element) {
+        if (!element) return false;
+        const style = window.getComputedStyle ? window.getComputedStyle(element) : element.style;
+        const opacity = style && style.opacity !== undefined ? parseFloat(style.opacity) : 1;
+        return (
+            style.display !== 'none' &&
+            style.visibility !== 'hidden' &&
+            opacity > 0.05 &&
+            element.offsetWidth > 0 &&
+            element.offsetHeight > 0
+        );
+    }
+
+    function browserStartScreenFacts() {
+        const login = document.getElementById('login');
+        const playHolder = document.getElementById('playh');
+        const lastScore = document.getElementById('lastscore');
+        const loginVisible = elementLooksVisible(login);
+        const playVisible = elementLooksVisible(playHolder);
+        const lastScoreVisible = elementLooksVisible(lastScore);
+        return {
+            login_visible: loginVisible,
+            play_visible: playVisible,
+            lastscore_visible: lastScoreVisible,
+            start_screen_visible: loginVisible || playVisible || lastScoreVisible,
+        };
+    }
+
     function browserSessionFacts(sessionEventType, sessionStateReason) {
         const player = window.slither || null;
+        const startScreen = browserStartScreenFacts();
+        const inferredSessionEventType = (
+            sessionEventType === undefined || sessionEventType === null
+        ) && startScreen.start_screen_visible ? 'start_screen' : sessionEventType;
         let alive = null;
         if (player && typeof player.alive === 'boolean') {
             alive = player.alive;
@@ -337,8 +369,12 @@
             dead: player ? player.dead === true : null,
             my_snake_present: !!player,
             my_snake_id: player && player.id !== undefined ? player.id : null,
-            session_event_type: sessionEventType === undefined ? null : sessionEventType,
+            session_event_type: inferredSessionEventType === undefined ? null : inferredSessionEventType,
             session_state_reason: sessionStateReason === undefined ? null : sessionStateReason,
+            start_screen_visible: startScreen.start_screen_visible,
+            login_visible: startScreen.login_visible,
+            play_visible: startScreen.play_visible,
+            lastscore_visible: startScreen.lastscore_visible,
             recording_protocol_version: ZEUS_RECORDING_PROTOCOL_VERSION,
         };
     }

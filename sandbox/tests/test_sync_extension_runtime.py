@@ -19,9 +19,11 @@ def test_sync_extension_runtime_copies_repo_runtime(tmp_path):
     assert "dead: window.slither.dead === true" in synced
     assert "alive: typeof window.slither.alive === 'boolean' ? window.slither.alive : null" in synced
     assert "playing: typeof window.playing === 'boolean' ? window.playing : null" in synced
+    assert "function browserStartScreenFacts()" in synced
+    assert "const login = document.getElementById('login')" in synced
     assert "function browserSessionFacts(sessionEventType, sessionStateReason)" in synced
     assert "my_snake_present: !!player" in synced
-    assert "session_event_type: sessionEventType === undefined ? null : sessionEventType" in synced
+    assert "startScreen.start_screen_visible ? 'start_screen' : sessionEventType" in synced
     assert "recording_protocol_version: ZEUS_RECORDING_PROTOCOL_VERSION" in synced
     assert "sendControlState('manual_recording_toggle')" in synced
 

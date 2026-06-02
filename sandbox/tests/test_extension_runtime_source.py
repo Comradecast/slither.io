@@ -113,10 +113,16 @@ def test_player_payload_includes_liveness_flags():
     assert "dead: window.slither.dead === true" in source
     assert "alive: typeof window.slither.alive === 'boolean' ? window.slither.alive : null" in source
     assert "playing: typeof window.playing === 'boolean' ? window.playing : null" in source
+    assert "function browserStartScreenFacts()" in source
+    assert "const login = document.getElementById('login')" in source
+    assert "const playHolder = document.getElementById('playh')" in source
+    assert "const lastScore = document.getElementById('lastscore')" in source
     assert "function browserSessionFacts(sessionEventType, sessionStateReason)" in source
     assert "my_snake_present: !!player" in source
     assert "my_snake_id: player && player.id !== undefined ? player.id : null" in source
-    assert "session_event_type: sessionEventType === undefined ? null : sessionEventType" in source
+    assert "startScreen.start_screen_visible ? 'start_screen' : sessionEventType" in source
+    assert "session_event_type: inferredSessionEventType === undefined ? null : inferredSessionEventType" in source
+    assert "start_screen_visible: startScreen.start_screen_visible" in source
 
 
 def test_runtime_packets_include_explicit_session_facts():

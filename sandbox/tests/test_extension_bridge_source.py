@@ -424,6 +424,10 @@ def test_compact_record_includes_liveness_session_diagnostics():
             "my_snake_present": True,
             "my_snake_id": "auto-1",
             "session_event_type": "death",
+            "start_screen_visible": False,
+            "login_visible": False,
+            "play_visible": False,
+            "lastscore_visible": False,
         },
         decision=None,
         action=None,
@@ -435,6 +439,10 @@ def test_compact_record_includes_liveness_session_diagnostics():
         "my_snake_present": True,
         "my_snake_id": "auto-1",
         "session_event_type": "death",
+        "start_screen_visible": False,
+        "login_visible": False,
+        "play_visible": False,
+        "lastscore_visible": False,
     }))
 
     assert record["browser_playing"] is False
@@ -445,6 +453,10 @@ def test_compact_record_includes_liveness_session_diagnostics():
     assert record["browser_session_event_type"] == "death"
     assert record["browser_payload_has_liveness"] is True
     assert record["browser_payload_has_session_event"] is True
+    assert record["browser_start_screen_visible"] is False
+    assert record["browser_login_visible"] is False
+    assert record["browser_play_visible"] is False
+    assert record["browser_lastscore_visible"] is False
     assert record["extension_protocol_version"] == 2
 
 
@@ -491,6 +503,24 @@ def test_geometry_risk_telemetry_alone_does_not_stop_auto_recording(tmp_path):
 
     assert result is None
     assert state["recording_session"] is not None
+
+
+def test_start_screen_session_event_finalizes_auto_recording(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    frame = _playable_frame("auto-1")
+    frame["session_event_type"] = "start_screen"
+    frame["start_screen_visible"] = True
+    frame["login_visible"] = True
+
+    result = finalize_auto_recording_if_needed(state, frame)
+
+    assert result is not None
+    assert result["reason"] == "start_screen"
+    record = json.loads(Path(result["path"]).read_text(encoding="utf-8").strip())
+    assert record["browser_session_event_type"] == "start_screen"
+    assert record["browser_start_screen_visible"] is True
+    assert record["browser_login_visible"] is True
 
 
 def test_repeated_recording_false_packets_do_not_finalize_repeatedly(tmp_path):
