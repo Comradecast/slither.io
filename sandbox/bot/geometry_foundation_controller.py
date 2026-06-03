@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 from sandbox.bot.live_geometry import (
@@ -71,7 +71,14 @@ class TrajectoryCandidate:
     pressure_escape_score: float = 0.0
     near_term_body_clearance_delta: float | None = None
     near_term_total_clearance_delta: float | None = None
+    relative_body_clearance_delta: float | None = None
+    relative_total_clearance_delta: float | None = None
+    relative_body_delta_vs_best_normal: float | None = None
+    relative_total_delta_vs_best_normal: float | None = None
+    relative_escape: bool = False
+    candidate_source: str = "normal"
     from_expanded_generation: bool = False
+    from_open_arc_generation: bool = False
 
 
 @dataclass(frozen=True)
@@ -107,8 +114,39 @@ class GeometryDecision:
     escape_generation_reason: str | None = None
     normal_candidate_count: int = 0
     expanded_candidate_count: int = 0
+    open_arc_candidate_count: int = 0
+    normal_escape_candidate_count: int = 0
     expanded_escape_candidate_count: int = 0
+    open_arc_escape_candidate_count: int = 0
+    normal_strong_escape_candidate_count: int = 0
     expanded_strong_escape_candidate_count: int = 0
+    open_arc_strong_escape_candidate_count: int = 0
+    relative_escape_candidate_count: int = 0
+    selected_relative_escape: bool = False
+    expanded_best_bucket: str | None = None
+    expanded_best_near_term_body_delta: float | None = None
+    expanded_best_near_term_total_delta: float | None = None
+    expanded_best_relative_body_delta: float | None = None
+    expanded_best_relative_total_delta: float | None = None
+    best_normal_bucket: str | None = None
+    best_normal_near_term_body_delta: float | None = None
+    best_normal_near_term_total_delta: float | None = None
+    open_arc_candidate_bucket: str | None = None
+    open_arc_candidate_score: float | None = None
+    open_arc_candidate_near_term_body_delta: float | None = None
+    open_arc_candidate_near_term_total_delta: float | None = None
+    open_arc_candidate_relative_body_delta: float | None = None
+    open_arc_candidate_relative_total_delta: float | None = None
+    open_arc_promotion_active: bool = False
+    open_arc_promotion_reason: str | None = None
+    open_arc_promoted_heading: float | None = None
+    open_arc_promotion_rejected_reason: str | None = None
+    expanded_candidate_promoted: bool = False
+    expanded_candidate_promotion_reason: str | None = None
+    expanded_candidate_promotion_rejected_reason: str | None = None
+    expanded_promoted_heading: float | None = None
+    no_safe_relative_escape_used: bool = False
+    no_safe_selected_candidate_source: str | None = None
     open_arc_escape_heading: float | None = None
     open_arc_escape_used: bool = False
 
@@ -270,7 +308,7 @@ class GeometryFoundationController:
                 movement_heading=movement_heading,
                 observed_movement_heading=observed_movement_heading,
                 scoring_pressure_level=scoring_pressure_level,
-                pre_caution_squeeze_active=True,
+            pre_caution_squeeze_active=True,
             )
             if not candidates:
                 candidates = normal_candidates
@@ -278,10 +316,27 @@ class GeometryFoundationController:
         escape_generation_expanded = False
         escape_generation_reason = None
         expanded_candidate_count = len(candidates)
+        open_arc_candidate_count = 0
+        normal_escape_candidate_count = 0
         expanded_escape_candidate_count = 0
+        open_arc_escape_candidate_count = 0
+        normal_strong_escape_candidate_count = 0
         expanded_strong_escape_candidate_count = 0
+        open_arc_strong_escape_candidate_count = 0
         open_arc_escape_heading = analysis.largest_open_arc.center_heading
         open_arc_escape_used = False
+        expanded_promotion = {
+            "active": False,
+            "reason": None,
+            "rejected_reason": None,
+            "heading": None,
+        }
+        open_arc_promotion = {
+            "active": False,
+            "reason": None,
+            "rejected_reason": None,
+            "heading": None,
+        }
         if self._should_expand_escape_generation(
             candidates,
             pre_caution_active=bool(pre_caution["active"]),
@@ -320,39 +375,49 @@ class GeometryFoundationController:
                 scoring_pressure_level=scoring_pressure_level,
                 pre_caution_squeeze_active=bool(pre_caution["active"]),
                 normal_heading_keys=expanded_normalized,
+                open_arc_heading=expanded_analysis.largest_open_arc.center_heading,
+                previous_selected_heading=previous_selected_heading,
             )
+            candidates = self._annotate_relative_escape_candidates(candidates, normal_candidates)
             expanded_candidate_count = len(candidates)
-            expanded_escape_candidate_count = sum(
-                1
-                for candidate in candidates
-                if candidate.from_expanded_generation
-                and candidate.pressure_escape_bucket in {"improving", "strong_escape"}
-            )
-            expanded_strong_escape_candidate_count = sum(
-                1
-                for candidate in candidates
-                if candidate.from_expanded_generation
-                and candidate.pressure_escape_bucket == "strong_escape"
-            )
             if expanded_analysis.largest_open_arc.center_heading is not None:
                 open_arc_escape_heading = expanded_analysis.largest_open_arc.center_heading
+        else:
+            candidates = self._annotate_relative_escape_candidates(candidates, normal_candidates)
+
+        normal_candidates = tuple(candidate for candidate in candidates if not candidate.from_expanded_generation)
+        normal_escape_candidate_count = self._useful_escape_candidate_count(normal_candidates)
+        normal_strong_escape_candidate_count = self._strong_escape_candidate_count(normal_candidates)
+        expanded_candidates = tuple(candidate for candidate in candidates if candidate.from_expanded_generation)
+        open_arc_candidates = tuple(candidate for candidate in candidates if candidate.from_open_arc_generation)
+        open_arc_candidate_count = len(open_arc_candidates)
+        expanded_escape_candidate_count = self._useful_escape_candidate_count(expanded_candidates)
+        expanded_strong_escape_candidate_count = self._strong_escape_candidate_count(expanded_candidates)
+        open_arc_escape_candidate_count = self._useful_escape_candidate_count(open_arc_candidates)
+        open_arc_strong_escape_candidate_count = self._strong_escape_candidate_count(open_arc_candidates)
+        relative_escape_candidate_count = self._relative_escape_candidate_count(candidates)
 
         ranked, no_safe_candidate, emergency_selection_reason = self._rank_candidates(
             candidates,
             movement_heading,
         )
         selected = ranked[0]
-        if open_arc_escape_heading is not None:
-            open_arc_escape_used = (
-                escape_generation_expanded
-                and abs(LiveGeometryAnalyzer.normalize_angle(selected.heading - open_arc_escape_heading))
-                <= math.radians(45.0)
+        pressure_active = bool(pre_caution["active"]) or scoring_pressure_level in {"caution", "danger", "collision"}
+        if pressure_active and not no_safe_candidate:
+            selected, expanded_promotion, open_arc_promotion = self._promote_pressure_escape_candidate(
+                selected,
+                ranked,
+                normal_candidates,
             )
+            if selected is not ranked[0]:
+                ranked = [selected] + [candidate for candidate in ranked if candidate is not selected]
+        open_arc_escape_used = open_arc_promotion["active"] is True
         selected, flip_suppressed, flip_reason = self._suppress_heading_flip(
             selected,
             ranked,
             previous_selected_heading,
         )
+        summaries = self._candidate_summaries(candidates, normal_candidates)
         rejected = tuple(candidate for candidate in candidates if candidate.rejection_reason)
         reachable_candidate_count = sum(
             1 for candidate in candidates if candidate.reachable_within_horizon is True
@@ -394,8 +459,39 @@ class GeometryFoundationController:
             escape_generation_reason=escape_generation_reason,
             normal_candidate_count=normal_candidate_count,
             expanded_candidate_count=expanded_candidate_count,
+            open_arc_candidate_count=open_arc_candidate_count,
+            normal_escape_candidate_count=normal_escape_candidate_count,
             expanded_escape_candidate_count=expanded_escape_candidate_count,
+            open_arc_escape_candidate_count=open_arc_escape_candidate_count,
+            normal_strong_escape_candidate_count=normal_strong_escape_candidate_count,
             expanded_strong_escape_candidate_count=expanded_strong_escape_candidate_count,
+            open_arc_strong_escape_candidate_count=open_arc_strong_escape_candidate_count,
+            relative_escape_candidate_count=relative_escape_candidate_count,
+            selected_relative_escape=selected.relative_escape,
+            expanded_best_bucket=summaries["expanded_best_bucket"],
+            expanded_best_near_term_body_delta=summaries["expanded_best_near_term_body_delta"],
+            expanded_best_near_term_total_delta=summaries["expanded_best_near_term_total_delta"],
+            expanded_best_relative_body_delta=summaries["expanded_best_relative_body_delta"],
+            expanded_best_relative_total_delta=summaries["expanded_best_relative_total_delta"],
+            best_normal_bucket=summaries["best_normal_bucket"],
+            best_normal_near_term_body_delta=summaries["best_normal_near_term_body_delta"],
+            best_normal_near_term_total_delta=summaries["best_normal_near_term_total_delta"],
+            open_arc_candidate_bucket=summaries["open_arc_candidate_bucket"],
+            open_arc_candidate_score=summaries["open_arc_candidate_score"],
+            open_arc_candidate_near_term_body_delta=summaries["open_arc_candidate_near_term_body_delta"],
+            open_arc_candidate_near_term_total_delta=summaries["open_arc_candidate_near_term_total_delta"],
+            open_arc_candidate_relative_body_delta=summaries["open_arc_candidate_relative_body_delta"],
+            open_arc_candidate_relative_total_delta=summaries["open_arc_candidate_relative_total_delta"],
+            open_arc_promotion_active=open_arc_promotion["active"] is True,
+            open_arc_promotion_reason=open_arc_promotion["reason"],
+            open_arc_promoted_heading=open_arc_promotion["heading"],
+            open_arc_promotion_rejected_reason=open_arc_promotion["rejected_reason"],
+            expanded_candidate_promoted=expanded_promotion["active"] is True,
+            expanded_candidate_promotion_reason=expanded_promotion["reason"],
+            expanded_candidate_promotion_rejected_reason=expanded_promotion["rejected_reason"],
+            expanded_promoted_heading=expanded_promotion["heading"],
+            no_safe_relative_escape_used=no_safe_candidate and selected.relative_escape,
+            no_safe_selected_candidate_source=selected.candidate_source if no_safe_candidate else None,
             open_arc_escape_heading=open_arc_escape_heading,
             open_arc_escape_used=open_arc_escape_used,
         )
@@ -538,6 +634,7 @@ class GeometryFoundationController:
             1
             for candidate in decision.top_candidates
             if candidate.pressure_escape_bucket in {"improving", "strong_escape"}
+            or candidate.relative_escape
         )
         strong_escape_candidate_count = sum(
             1
@@ -580,10 +677,44 @@ class GeometryFoundationController:
             "geometry_foundation_clearance_collapse_rate": decision.clearance_collapse_rate,
             "geometry_foundation_escape_generation_expanded": decision.escape_generation_expanded,
             "geometry_foundation_escape_generation_reason": decision.escape_generation_reason,
+            "geometry_foundation_selected_candidate_source": selected.candidate_source,
+            "geometry_foundation_selected_candidate_was_expanded": selected.from_expanded_generation,
+            "geometry_foundation_selected_candidate_was_open_arc": selected.from_open_arc_generation,
             "geometry_foundation_normal_candidate_count": decision.normal_candidate_count,
             "geometry_foundation_expanded_candidate_count": decision.expanded_candidate_count,
+            "geometry_foundation_open_arc_candidate_count": decision.open_arc_candidate_count,
+            "geometry_foundation_normal_escape_candidate_count": decision.normal_escape_candidate_count,
             "geometry_foundation_expanded_escape_candidate_count": decision.expanded_escape_candidate_count,
+            "geometry_foundation_open_arc_escape_candidate_count": decision.open_arc_escape_candidate_count,
+            "geometry_foundation_normal_strong_escape_candidate_count": decision.normal_strong_escape_candidate_count,
             "geometry_foundation_expanded_strong_escape_candidate_count": decision.expanded_strong_escape_candidate_count,
+            "geometry_foundation_open_arc_strong_escape_candidate_count": decision.open_arc_strong_escape_candidate_count,
+            "geometry_foundation_relative_escape_candidate_count": decision.relative_escape_candidate_count,
+            "geometry_foundation_selected_relative_escape": decision.selected_relative_escape,
+            "geometry_foundation_expanded_best_bucket": decision.expanded_best_bucket,
+            "geometry_foundation_expanded_best_near_term_body_delta": decision.expanded_best_near_term_body_delta,
+            "geometry_foundation_expanded_best_near_term_total_delta": decision.expanded_best_near_term_total_delta,
+            "geometry_foundation_expanded_best_relative_body_delta": decision.expanded_best_relative_body_delta,
+            "geometry_foundation_expanded_best_relative_total_delta": decision.expanded_best_relative_total_delta,
+            "geometry_foundation_best_normal_bucket": decision.best_normal_bucket,
+            "geometry_foundation_best_normal_near_term_body_delta": decision.best_normal_near_term_body_delta,
+            "geometry_foundation_best_normal_near_term_total_delta": decision.best_normal_near_term_total_delta,
+            "geometry_foundation_open_arc_candidate_bucket": decision.open_arc_candidate_bucket,
+            "geometry_foundation_open_arc_candidate_score": decision.open_arc_candidate_score,
+            "geometry_foundation_open_arc_candidate_near_term_body_delta": decision.open_arc_candidate_near_term_body_delta,
+            "geometry_foundation_open_arc_candidate_near_term_total_delta": decision.open_arc_candidate_near_term_total_delta,
+            "geometry_foundation_open_arc_candidate_relative_body_delta": decision.open_arc_candidate_relative_body_delta,
+            "geometry_foundation_open_arc_candidate_relative_total_delta": decision.open_arc_candidate_relative_total_delta,
+            "geometry_foundation_open_arc_promotion_active": decision.open_arc_promotion_active,
+            "geometry_foundation_open_arc_promotion_reason": decision.open_arc_promotion_reason,
+            "geometry_foundation_open_arc_promoted_heading": decision.open_arc_promoted_heading,
+            "geometry_foundation_open_arc_promotion_rejected_reason": decision.open_arc_promotion_rejected_reason,
+            "geometry_foundation_expanded_candidate_promoted": decision.expanded_candidate_promoted,
+            "geometry_foundation_expanded_candidate_promotion_reason": decision.expanded_candidate_promotion_reason,
+            "geometry_foundation_expanded_candidate_promotion_rejected_reason": decision.expanded_candidate_promotion_rejected_reason,
+            "geometry_foundation_expanded_promoted_heading": decision.expanded_promoted_heading,
+            "geometry_foundation_no_safe_relative_escape_used": decision.no_safe_relative_escape_used,
+            "geometry_foundation_no_safe_selected_candidate_source": decision.no_safe_selected_candidate_source,
             "geometry_foundation_open_arc_escape_heading": decision.open_arc_escape_heading,
             "geometry_foundation_open_arc_escape_used": decision.open_arc_escape_used,
             "geometry_foundation_no_safe_candidate": decision.no_safe_candidate,
@@ -701,6 +832,12 @@ class GeometryFoundationController:
             "pressure_escape_score": candidate.pressure_escape_score,
             "near_term_body_clearance_delta": candidate.near_term_body_clearance_delta,
             "near_term_total_clearance_delta": candidate.near_term_total_clearance_delta,
+            "relative_body_clearance_delta": candidate.relative_body_clearance_delta,
+            "relative_total_clearance_delta": candidate.relative_total_clearance_delta,
+            "relative_escape": candidate.relative_escape,
+            "candidate_source": candidate.candidate_source,
+            "candidate_was_expanded": candidate.from_expanded_generation,
+            "candidate_was_open_arc": candidate.from_open_arc_generation,
             "from_expanded_generation": candidate.from_expanded_generation,
         }
 
@@ -715,6 +852,8 @@ class GeometryFoundationController:
         scoring_pressure_level: str,
         pre_caution_squeeze_active: bool = False,
         normal_heading_keys: set[float] | None = None,
+        open_arc_heading: float | None = None,
+        previous_selected_heading: float | None = None,
     ) -> tuple[TrajectoryCandidate, ...]:
         return tuple(
             self._trajectory_candidate(
@@ -730,10 +869,13 @@ class GeometryFoundationController:
                 observed_movement_heading=observed_movement_heading,
                 scoring_pressure_level=scoring_pressure_level,
                 pre_caution_squeeze_active=pre_caution_squeeze_active,
-                from_expanded_generation=(
-                    normal_heading_keys is not None
-                    and round(LiveGeometryAnalyzer.normalize_angle(candidate.heading), 10)
-                    not in normal_heading_keys
+                candidate_source=self._candidate_source(
+                    candidate.heading,
+                    normal_heading_keys=normal_heading_keys,
+                    open_arc_heading=open_arc_heading,
+                    movement_heading=movement_heading,
+                    current_heading=perception_state.my_angle,
+                    previous_selected_heading=previous_selected_heading,
                 ),
             )
             for candidate in candidate_geometry
@@ -769,6 +911,256 @@ class GeometryFoundationController:
             None,
         )
 
+    @staticmethod
+    def _heading_close(left: float | None, right: float | None, tolerance_degrees: float) -> bool:
+        if not isinstance(left, (int, float)) or not isinstance(right, (int, float)):
+            return False
+        return abs(LiveGeometryAnalyzer.normalize_angle(float(left) - float(right))) <= math.radians(tolerance_degrees)
+
+    def _candidate_source(
+        self,
+        heading: float,
+        *,
+        normal_heading_keys: set[float] | None,
+        open_arc_heading: float | None,
+        movement_heading: float | None,
+        current_heading: float | None,
+        previous_selected_heading: float | None,
+    ) -> str:
+        key = round(LiveGeometryAnalyzer.normalize_angle(heading), 10)
+        if normal_heading_keys is None or key in normal_heading_keys:
+            return "normal"
+        if self._heading_close(heading, open_arc_heading, 45.0):
+            return "open_arc"
+        if self._heading_close(heading, movement_heading, 90.0):
+            return "movement_heading_offset"
+        if self._heading_close(heading, current_heading, 90.0):
+            return "current_heading_offset"
+        if self._heading_close(heading, previous_selected_heading, 90.0):
+            return "previous_heading_offset"
+        return "full_circle_expanded"
+
+    def _annotate_relative_escape_candidates(
+        self,
+        candidates: tuple[TrajectoryCandidate, ...],
+        normal_candidates: tuple[TrajectoryCandidate, ...],
+    ) -> tuple[TrajectoryCandidate, ...]:
+        best_normal = self._best_relative_baseline(normal_candidates)
+        if best_normal is None:
+            return candidates
+        normal_body = self._finite_or_none(best_normal.near_term_body_clearance_delta)
+        normal_total = self._finite_or_none(best_normal.near_term_total_clearance_delta)
+        annotated = []
+        for candidate in candidates:
+            body_delta = self._finite_or_none(candidate.near_term_body_clearance_delta)
+            total_delta = self._finite_or_none(candidate.near_term_total_clearance_delta)
+            relative_body = self._relative_delta(body_delta, normal_body)
+            relative_total = self._relative_delta(total_delta, normal_total)
+            relative_escape = self._is_relative_escape(
+                candidate,
+                relative_body_delta=relative_body,
+                relative_total_delta=relative_total,
+            )
+            annotated.append(replace(
+                candidate,
+                relative_body_clearance_delta=relative_body,
+                relative_total_clearance_delta=relative_total,
+                relative_body_delta_vs_best_normal=relative_body,
+                relative_total_delta_vs_best_normal=relative_total,
+                relative_escape=relative_escape,
+            ))
+        return tuple(annotated)
+
+    @classmethod
+    def _best_relative_baseline(cls, candidates: tuple[TrajectoryCandidate, ...]) -> TrajectoryCandidate | None:
+        if not candidates:
+            return None
+        return max(
+            candidates,
+            key=lambda candidate: (
+                cls._pressure_escape_bucket_rank(candidate.pressure_escape_bucket),
+                cls._finite_or_default(candidate.near_term_body_clearance_delta, -9999.0),
+                cls._finite_or_default(candidate.near_term_total_clearance_delta, -9999.0),
+                cls._finite_or_default(candidate.effective_total_clearance, -9999.0),
+            ),
+        )
+
+    @staticmethod
+    def _finite_or_none(value: object) -> float | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        number = float(value)
+        return number if math.isfinite(number) else None
+
+    @staticmethod
+    def _relative_delta(candidate_delta: float | None, baseline_delta: float | None) -> float | None:
+        if candidate_delta is None or baseline_delta is None:
+            return None
+        return candidate_delta - baseline_delta
+
+    def _is_relative_escape(
+        self,
+        candidate: TrajectoryCandidate,
+        *,
+        relative_body_delta: float | None,
+        relative_total_delta: float | None,
+    ) -> bool:
+        if candidate.pressure_escape_bucket in {"improving", "strong_escape"}:
+            return False
+        if candidate.reachable_within_horizon is False:
+            return False
+        if candidate.enemy_head_intercept_risk >= 1.2:
+            return False
+        body_delta = self._finite_or_default(candidate.near_term_body_clearance_delta, 0.0)
+        total_delta = self._finite_or_default(candidate.near_term_total_clearance_delta, 0.0)
+        if body_delta >= self.NEAR_TERM_FLAT_DELTA or total_delta >= self.NEAR_TERM_FLAT_DELTA:
+            return False
+        best_relative = max(
+            self._finite_or_default(relative_body_delta, -9999.0),
+            self._finite_or_default(relative_total_delta, -9999.0),
+        )
+        return best_relative >= self.NEAR_TERM_FLAT_DELTA
+
+    @classmethod
+    def _useful_escape_candidate_count(cls, candidates: tuple[TrajectoryCandidate, ...]) -> int:
+        return sum(
+            1
+            for candidate in candidates
+            if candidate.pressure_escape_bucket in {"improving", "strong_escape"}
+            or candidate.relative_escape
+        )
+
+    @staticmethod
+    def _relative_escape_candidate_count(candidates: tuple[TrajectoryCandidate, ...]) -> int:
+        return sum(1 for candidate in candidates if candidate.relative_escape)
+
+    def _promote_pressure_escape_candidate(
+        self,
+        selected: TrajectoryCandidate,
+        ranked: list[TrajectoryCandidate],
+        normal_candidates: tuple[TrajectoryCandidate, ...],
+    ) -> tuple[TrajectoryCandidate, dict[str, object], dict[str, object]]:
+        expanded_promotion = {"active": False, "reason": None, "rejected_reason": None, "heading": None}
+        open_arc_promotion = {"active": False, "reason": None, "rejected_reason": None, "heading": None}
+        if self._useful_escape_candidate_count(normal_candidates) > 0:
+            return selected, expanded_promotion, open_arc_promotion
+        best_normal = self._best_relative_baseline(normal_candidates) or selected
+        expanded = [
+            candidate
+            for candidate in ranked
+            if candidate.from_expanded_generation
+            and self._candidate_can_promote(candidate, selected, best_normal)
+        ]
+        open_arc = [candidate for candidate in expanded if candidate.from_open_arc_generation]
+        if open_arc:
+            candidate = max(open_arc, key=self._promotion_sort_key)
+            open_arc_promotion.update({
+                "active": True,
+                "reason": "reachable_open_arc_beats_worsening_normal",
+                "heading": candidate.heading,
+            })
+            return candidate, expanded_promotion, open_arc_promotion
+        rejected_open_arc = [candidate for candidate in ranked if candidate.from_open_arc_generation]
+        if rejected_open_arc:
+            open_arc_promotion["rejected_reason"] = self._promotion_rejected_reason(
+                max(rejected_open_arc, key=self._promotion_sort_key),
+                selected,
+                best_normal,
+            )
+        if expanded:
+            candidate = max(expanded, key=self._promotion_sort_key)
+            expanded_promotion.update({
+                "active": True,
+                "reason": "expanded_relative_escape_beats_worsening_normal",
+                "heading": candidate.heading,
+            })
+            return candidate, expanded_promotion, open_arc_promotion
+        rejected_expanded = [candidate for candidate in ranked if candidate.from_expanded_generation]
+        if rejected_expanded:
+            expanded_promotion["rejected_reason"] = self._promotion_rejected_reason(
+                max(rejected_expanded, key=self._promotion_sort_key),
+                selected,
+                best_normal,
+            )
+        return selected, expanded_promotion, open_arc_promotion
+
+    def _candidate_can_promote(
+        self,
+        candidate: TrajectoryCandidate,
+        selected: TrajectoryCandidate,
+        best_normal: TrajectoryCandidate,
+    ) -> bool:
+        if candidate.rejection_reason is not None and selected.rejection_reason is None:
+            return False
+        if candidate.collision_imminent and not selected.collision_imminent:
+            return False
+        if candidate.reachable_within_horizon is False:
+            return False
+        if self._promotion_rejected_reason(candidate, selected, best_normal) is not None:
+            return False
+        return (
+            candidate.pressure_escape_bucket in {"flat", "improving", "strong_escape"}
+            or candidate.relative_escape
+        )
+
+    def _promotion_rejected_reason(
+        self,
+        candidate: TrajectoryCandidate,
+        selected: TrajectoryCandidate,
+        best_normal: TrajectoryCandidate,
+    ) -> str | None:
+        if candidate.enemy_head_intercept_risk > max(selected.enemy_head_intercept_risk, best_normal.enemy_head_intercept_risk) + 0.75:
+            return "head_intercept_risk_materially_worse"
+        candidate_total = self._finite_or_default(candidate.effective_total_clearance, -9999.0)
+        baseline_total = max(
+            self._finite_or_default(selected.effective_total_clearance, -9999.0),
+            self._finite_or_default(best_normal.effective_total_clearance, -9999.0),
+        )
+        if candidate_total < baseline_total - 80.0:
+            return "effective_total_clearance_catastrophically_lower"
+        if candidate.turn_lag_penalty > max(selected.turn_lag_penalty, best_normal.turn_lag_penalty) + self.W_TURN_LAG_CAUTION:
+            return "turn_lag_extreme"
+        if candidate.collision_imminent and not (selected.collision_imminent and best_normal.collision_imminent):
+            return "collision_imminent_candidate"
+        return None
+
+    def _promotion_sort_key(self, candidate: TrajectoryCandidate) -> tuple[float, float, float, float, float, float]:
+        return (
+            1.0 if candidate.from_open_arc_generation else 0.0,
+            1.0 if candidate.relative_escape else 0.0,
+            self._pressure_escape_bucket_rank(candidate.pressure_escape_bucket),
+            self._finite_or_default(candidate.relative_body_clearance_delta, -9999.0),
+            self._finite_or_default(candidate.relative_total_clearance_delta, -9999.0),
+            self._finite_or_default(candidate.effective_total_clearance, -9999.0),
+        )
+
+    def _candidate_summaries(
+        self,
+        candidates: tuple[TrajectoryCandidate, ...],
+        normal_candidates: tuple[TrajectoryCandidate, ...],
+    ) -> dict[str, object]:
+        best_normal = self._best_relative_baseline(normal_candidates)
+        expanded = [candidate for candidate in candidates if candidate.from_expanded_generation]
+        open_arc = [candidate for candidate in candidates if candidate.from_open_arc_generation]
+        expanded_best = max(expanded, key=self._promotion_sort_key) if expanded else None
+        open_arc_best = max(open_arc, key=self._promotion_sort_key) if open_arc else None
+        return {
+            "expanded_best_bucket": expanded_best.pressure_escape_bucket if expanded_best else None,
+            "expanded_best_near_term_body_delta": expanded_best.near_term_body_clearance_delta if expanded_best else None,
+            "expanded_best_near_term_total_delta": expanded_best.near_term_total_clearance_delta if expanded_best else None,
+            "expanded_best_relative_body_delta": expanded_best.relative_body_clearance_delta if expanded_best else None,
+            "expanded_best_relative_total_delta": expanded_best.relative_total_clearance_delta if expanded_best else None,
+            "best_normal_bucket": best_normal.pressure_escape_bucket if best_normal else None,
+            "best_normal_near_term_body_delta": best_normal.near_term_body_clearance_delta if best_normal else None,
+            "best_normal_near_term_total_delta": best_normal.near_term_total_clearance_delta if best_normal else None,
+            "open_arc_candidate_bucket": open_arc_best.pressure_escape_bucket if open_arc_best else None,
+            "open_arc_candidate_score": open_arc_best.total_score if open_arc_best else None,
+            "open_arc_candidate_near_term_body_delta": open_arc_best.near_term_body_clearance_delta if open_arc_best else None,
+            "open_arc_candidate_near_term_total_delta": open_arc_best.near_term_total_clearance_delta if open_arc_best else None,
+            "open_arc_candidate_relative_body_delta": open_arc_best.relative_body_clearance_delta if open_arc_best else None,
+            "open_arc_candidate_relative_total_delta": open_arc_best.relative_total_clearance_delta if open_arc_best else None,
+        }
+
     def _trajectory_candidate(
         self,
         perception_state,
@@ -780,7 +1172,7 @@ class GeometryFoundationController:
         observed_movement_heading: float | None = None,
         scoring_pressure_level: str | None = None,
         pre_caution_squeeze_active: bool = False,
-        from_expanded_generation: bool = False,
+        candidate_source: str = "normal",
     ) -> TrajectoryCandidate:
         min_total = candidate.swept_min_total_clearance
         min_body = candidate.swept_min_body_clearance
@@ -897,7 +1289,9 @@ class GeometryFoundationController:
             pressure_escape_score=pressure_bucket["score"],
             near_term_body_clearance_delta=pressure_bucket["body_delta"],
             near_term_total_clearance_delta=pressure_bucket["total_delta"],
-            from_expanded_generation=from_expanded_generation,
+            candidate_source=candidate_source,
+            from_expanded_generation=candidate_source != "normal",
+            from_open_arc_generation=candidate_source == "open_arc",
         )
 
     @classmethod
@@ -1335,12 +1729,15 @@ class GeometryFoundationController:
             return "boundary_suicide"
         return None
 
-    def _least_bad_sort_key(self, candidate: TrajectoryCandidate) -> tuple[float, float, float, float, float, float, float, float, float, float]:
+    def _least_bad_sort_key(self, candidate: TrajectoryCandidate) -> tuple[float, float, float, float, float, float, float, float, float, float, float, float, float]:
         return (
             -self._finite_or_default(candidate.min_total_clearance, -9999.0),
             candidate.reachable_within_horizon is False,
             candidate.turn_lag_penalty,
             -self._pressure_escape_bucket_rank(candidate.pressure_escape_bucket),
+            -(1.0 if candidate.relative_escape else 0.0),
+            -self._finite_or_default(candidate.relative_body_clearance_delta, -9999.0),
+            -self._finite_or_default(candidate.relative_total_clearance_delta, -9999.0),
             -self._finite_or_default(candidate.near_term_body_clearance_delta, -9999.0),
             -self._finite_or_default(candidate.near_term_total_clearance_delta, -9999.0),
             -self._finite_or_default(candidate.clearance_trend, -9999.0),

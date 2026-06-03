@@ -235,14 +235,31 @@ selected headings, offsets around the largest open arc center, a heading away
 from the nearest local body-pressure direction, and a denser full-circle sweep.
 This was needed because live recordings showed frames where scoring could not
 choose an improving escape because none existed in the normal candidate set.
+Each candidate records its source as `normal`, `open_arc`,
+`current_heading_offset`, `movement_heading_offset`,
+`previous_heading_offset`, or `full_circle_expanded`, so live recordings can
+separate normal candidate failure from expanded/open-arc usefulness.
+
+Absolute positive near-term body delta was too strict for squeeze setups: a
+candidate can still be the best escape if it is less negative than the normal
+baseline. The controller therefore records `relative_escape` when a reachable
+candidate is materially better than the best normal candidate without creating
+a new public bucket label. Under pre-caution/caution/danger/collision body
+pressure, reachable relative escapes can beat worsening normal candidates when
+head-intercept risk, effective total clearance, turn lag, and collision status
+do not veto promotion. Reachable open-arc flat or relative candidates can be
+promoted over worsening normal choices for the same reason. Expanded candidates
+can also be promoted when normal candidates contain no useful escape and the
+expanded candidate is materially better. Safe/open conditions keep normal
+selection behavior.
 
 Under pre-caution/caution/danger/collision body pressure, worsening candidates
 receive large escape penalties, flat candidates are only acceptable when no
 better reachable improving candidate exists, and strong reachable escapes beat
 normal improving candidates unless enemy head intercept risk is materially
 worse. No-safe ordering remains least-bad and now keeps escape bucket and
-near-term delta ahead of secondary clearance details after total clearance and
-reachability.
+relative escape value ahead of near-term delta and secondary clearance details
+after total clearance and reachability.
 
 ## Telemetry
 
@@ -284,10 +301,44 @@ geometry_foundation_pre_caution_negative_total_delta_frames
 geometry_foundation_clearance_collapse_rate
 geometry_foundation_escape_generation_expanded
 geometry_foundation_escape_generation_reason
+geometry_foundation_selected_candidate_source
+geometry_foundation_selected_candidate_was_expanded
+geometry_foundation_selected_candidate_was_open_arc
 geometry_foundation_normal_candidate_count
 geometry_foundation_expanded_candidate_count
+geometry_foundation_open_arc_candidate_count
+geometry_foundation_normal_escape_candidate_count
 geometry_foundation_expanded_escape_candidate_count
+geometry_foundation_open_arc_escape_candidate_count
+geometry_foundation_normal_strong_escape_candidate_count
 geometry_foundation_expanded_strong_escape_candidate_count
+geometry_foundation_open_arc_strong_escape_candidate_count
+geometry_foundation_relative_escape_candidate_count
+geometry_foundation_selected_relative_escape
+geometry_foundation_expanded_best_bucket
+geometry_foundation_expanded_best_near_term_body_delta
+geometry_foundation_expanded_best_near_term_total_delta
+geometry_foundation_expanded_best_relative_body_delta
+geometry_foundation_expanded_best_relative_total_delta
+geometry_foundation_best_normal_bucket
+geometry_foundation_best_normal_near_term_body_delta
+geometry_foundation_best_normal_near_term_total_delta
+geometry_foundation_open_arc_candidate_bucket
+geometry_foundation_open_arc_candidate_score
+geometry_foundation_open_arc_candidate_near_term_body_delta
+geometry_foundation_open_arc_candidate_near_term_total_delta
+geometry_foundation_open_arc_candidate_relative_body_delta
+geometry_foundation_open_arc_candidate_relative_total_delta
+geometry_foundation_open_arc_promotion_active
+geometry_foundation_open_arc_promotion_reason
+geometry_foundation_open_arc_promoted_heading
+geometry_foundation_open_arc_promotion_rejected_reason
+geometry_foundation_expanded_candidate_promoted
+geometry_foundation_expanded_candidate_promotion_reason
+geometry_foundation_expanded_candidate_promotion_rejected_reason
+geometry_foundation_expanded_promoted_heading
+geometry_foundation_no_safe_relative_escape_used
+geometry_foundation_no_safe_selected_candidate_source
 geometry_foundation_open_arc_escape_heading
 geometry_foundation_open_arc_escape_used
 geometry_foundation_no_safe_candidate

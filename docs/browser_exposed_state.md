@@ -358,8 +358,19 @@ geometry_foundation_pre_caution_negative_total_delta_frames
 geometry_foundation_clearance_collapse_rate
 geometry_foundation_escape_generation_expanded
 geometry_foundation_escape_generation_reason
+geometry_foundation_selected_candidate_source
+geometry_foundation_selected_candidate_was_expanded
+geometry_foundation_selected_candidate_was_open_arc
 geometry_foundation_normal_candidate_count
 geometry_foundation_expanded_candidate_count
+geometry_foundation_relative_escape_candidate_count
+geometry_foundation_selected_relative_escape
+geometry_foundation_expanded_best_bucket
+geometry_foundation_expanded_best_relative_body_delta
+geometry_foundation_expanded_best_relative_total_delta
+geometry_foundation_open_arc_candidate_bucket
+geometry_foundation_open_arc_promotion_active
+geometry_foundation_expanded_candidate_promoted
 geometry_foundation_expanded_escape_candidate_count
 geometry_foundation_expanded_strong_escape_candidate_count
 geometry_foundation_open_arc_escape_heading
@@ -429,7 +440,12 @@ Enemy intent fields are derived from `ang`, `wang`, and `sp`; the browser does
 not expose raw enemy `vx` / `vy`. The default wanted-heading blend is
 `ENEMY_WANG_BLEND = 0.3`. Pressure escape fields report near-term body/total
 clearance expansion buckets used by the active geometry foundation under
-caution/danger body pressure. Boost behavior is unchanged.
+caution/danger body pressure. Candidate source and relative escape fields
+separate normal, expanded, and open-arc usefulness in compact recordings.
+`relative_escape` means a reachable candidate is materially less bad than the
+best normal baseline even when its absolute near-term delta is still negative.
+Open-arc and expanded promotion telemetry records pressure-only promotions and
+rejection reasons. Boost behavior is unchanged.
 
 Compact `geometry_foundation_top_candidates` records are capped and include:
 
@@ -480,6 +496,12 @@ pressure_escape_bucket
 pressure_escape_score
 near_term_body_clearance_delta
 near_term_total_clearance_delta
+relative_body_clearance_delta
+relative_total_clearance_delta
+relative_escape
+candidate_source
+candidate_was_expanded
+candidate_was_open_arc
 ```
 
 `v0.33.0-geometry-foundation-effective-clearance` includes the current head

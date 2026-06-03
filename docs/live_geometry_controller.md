@@ -156,6 +156,19 @@ offsets, a heading away from nearest body pressure, and a denser full-circle
 sweep. This is still the same geometry foundation controller, not a grid-only
 rewrite or competing controller.
 
+Expanded geometry foundation candidates now carry source labels for normal
+headings, open-arc headings, current/movement/previous-heading offsets, and the
+full-circle expanded sweep. Candidate usefulness is reported separately for
+normal, expanded, and open-arc sources. The controller also records
+`relative_escape` for reachable candidates that are still negative in absolute
+near-term body/total delta but materially less bad than the best normal
+candidate. Under pre-caution/caution/danger/collision body pressure, reachable
+relative or flat open-arc candidates may be promoted over worsening normal
+candidates when head-intercept risk, effective total clearance, turn lag, and
+collision status remain acceptable. Safe/open conditions keep normal behavior.
+No-safe selection remains least-bad but now includes relative escape value and
+candidate source in its diagnostics.
+
 Render/interpolated browser position and turn-scale diagnostics remain
 telemetry-only. They are not used by this candidate generation/scoring patch.
 Official live Slither.io recordings remain the performance ground truth;
@@ -273,9 +286,23 @@ geometry_foundation_pre_caution_negative_total_delta_frames
 geometry_foundation_clearance_collapse_rate
 geometry_foundation_escape_generation_expanded
 geometry_foundation_escape_generation_reason
+geometry_foundation_selected_candidate_source
+geometry_foundation_selected_candidate_was_expanded
+geometry_foundation_selected_candidate_was_open_arc
 geometry_foundation_normal_candidate_count
 geometry_foundation_expanded_candidate_count
+geometry_foundation_open_arc_candidate_count
+geometry_foundation_normal_escape_candidate_count
 geometry_foundation_expanded_escape_candidate_count
+geometry_foundation_open_arc_escape_candidate_count
+geometry_foundation_relative_escape_candidate_count
+geometry_foundation_selected_relative_escape
+geometry_foundation_expanded_best_bucket
+geometry_foundation_expanded_best_relative_body_delta
+geometry_foundation_expanded_best_relative_total_delta
+geometry_foundation_open_arc_candidate_bucket
+geometry_foundation_open_arc_promotion_active
+geometry_foundation_expanded_candidate_promoted
 geometry_foundation_expanded_strong_escape_candidate_count
 geometry_foundation_open_arc_escape_heading
 geometry_foundation_open_arc_escape_used

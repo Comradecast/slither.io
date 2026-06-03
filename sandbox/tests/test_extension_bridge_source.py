@@ -1126,8 +1126,19 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
             "geometry_foundation_clearance_collapse_rate": -8.0,
             "geometry_foundation_escape_generation_expanded": True,
             "geometry_foundation_escape_generation_reason": "pre_caution_squeeze",
+            "geometry_foundation_selected_candidate_source": "open_arc",
+            "geometry_foundation_selected_candidate_was_expanded": True,
+            "geometry_foundation_selected_candidate_was_open_arc": True,
             "geometry_foundation_normal_candidate_count": 50,
             "geometry_foundation_expanded_candidate_count": 86,
+            "geometry_foundation_relative_escape_candidate_count": 3,
+            "geometry_foundation_selected_relative_escape": True,
+            "geometry_foundation_expanded_best_bucket": "worsening",
+            "geometry_foundation_expanded_best_relative_body_delta": 6.0,
+            "geometry_foundation_expanded_best_relative_total_delta": 5.0,
+            "geometry_foundation_open_arc_candidate_bucket": "flat",
+            "geometry_foundation_open_arc_promotion_active": True,
+            "geometry_foundation_expanded_candidate_promoted": False,
             "geometry_foundation_expanded_escape_candidate_count": 4,
             "geometry_foundation_expanded_strong_escape_candidate_count": 1,
             "geometry_foundation_open_arc_escape_heading": 0.75,
@@ -1222,6 +1233,12 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
                     "pressure_escape_bucket": "strong_escape",
                     "near_term_body_clearance_delta": 32.0,
                     "near_term_total_clearance_delta": 24.0,
+                    "relative_body_clearance_delta": 6.0,
+                    "relative_total_clearance_delta": 5.0,
+                    "relative_escape": True,
+                    "candidate_source": "open_arc",
+                    "candidate_was_expanded": True,
+                    "candidate_was_open_arc": True,
                     "survival_score": 820.0,
                     "intent_score": 40.0,
                     "turn_cost_score": -10.0,
@@ -1387,8 +1404,19 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["geometry_foundation_clearance_collapse_rate"] == -8.0
     assert record["geometry_foundation_escape_generation_expanded"] is True
     assert record["geometry_foundation_escape_generation_reason"] == "pre_caution_squeeze"
+    assert record["geometry_foundation_selected_candidate_source"] == "open_arc"
+    assert record["geometry_foundation_selected_candidate_was_expanded"] is True
+    assert record["geometry_foundation_selected_candidate_was_open_arc"] is True
     assert record["geometry_foundation_normal_candidate_count"] == 50
     assert record["geometry_foundation_expanded_candidate_count"] == 86
+    assert record["geometry_foundation_relative_escape_candidate_count"] == 3
+    assert record["geometry_foundation_selected_relative_escape"] is True
+    assert record["geometry_foundation_expanded_best_bucket"] == "worsening"
+    assert record["geometry_foundation_expanded_best_relative_body_delta"] == 6.0
+    assert record["geometry_foundation_expanded_best_relative_total_delta"] == 5.0
+    assert record["geometry_foundation_open_arc_candidate_bucket"] == "flat"
+    assert record["geometry_foundation_open_arc_promotion_active"] is True
+    assert record["geometry_foundation_expanded_candidate_promoted"] is False
     assert record["geometry_foundation_expanded_escape_candidate_count"] == 4
     assert record["geometry_foundation_expanded_strong_escape_candidate_count"] == 1
     assert record["geometry_foundation_open_arc_escape_heading"] == 0.75
@@ -1453,6 +1481,10 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["geometry_foundation_top_candidates"][0]["enemy_head_intercept_risk"] == 0.75
     assert record["geometry_foundation_top_candidates"][0]["pressure_escape_bucket"] == "strong_escape"
     assert record["geometry_foundation_top_candidates"][0]["near_term_body_clearance_delta"] == 32.0
+    assert record["geometry_foundation_top_candidates"][0]["relative_escape"] is True
+    assert record["geometry_foundation_top_candidates"][0]["candidate_source"] == "open_arc"
+    assert record["geometry_foundation_top_candidates"][0]["candidate_was_expanded"] is True
+    assert record["geometry_foundation_top_candidates"][0]["candidate_was_open_arc"] is True
     assert record["requested_heading_risk"] == 1.5
     assert record["final_heading_risk"] == 0.25
     assert record["fallback_materially_safer"] is False

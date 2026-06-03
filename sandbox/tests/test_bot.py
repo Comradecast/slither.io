@@ -120,8 +120,17 @@ def test_geometry_foundation_last_decision_includes_pre_caution_and_expansion_te
     assert "geometry_foundation_clearance_collapse_rate" in decision
     assert "geometry_foundation_escape_generation_expanded" in decision
     assert "geometry_foundation_escape_generation_reason" in decision
+    assert "geometry_foundation_selected_candidate_source" in decision
+    assert "geometry_foundation_selected_candidate_was_expanded" in decision
+    assert "geometry_foundation_selected_candidate_was_open_arc" in decision
     assert "geometry_foundation_normal_candidate_count" in decision
     assert "geometry_foundation_expanded_candidate_count" in decision
+    assert "geometry_foundation_relative_escape_candidate_count" in decision
+    assert "geometry_foundation_selected_relative_escape" in decision
+    assert "geometry_foundation_expanded_best_bucket" in decision
+    assert "geometry_foundation_open_arc_candidate_bucket" in decision
+    assert "geometry_foundation_open_arc_promotion_active" in decision
+    assert "geometry_foundation_expanded_candidate_promoted" in decision
     assert "geometry_foundation_expanded_escape_candidate_count" in decision
     assert "geometry_foundation_expanded_strong_escape_candidate_count" in decision
     assert "geometry_foundation_open_arc_escape_heading" in decision
