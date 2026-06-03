@@ -10,7 +10,7 @@ from sandbox.bot.geometry_foundation_controller import (
     IntentContext,
     TrajectoryCandidate,
 )
-from sandbox.bot.live_geometry import CandidateGeometry, LiveGeometryAnalysis, OpenArc
+from sandbox.bot.live_geometry import CandidateGeometry, LiveGeometryAnalysis, LiveGeometryAnalyzer, OpenArc
 from sandbox.bot.live_geometry import TrajectorySample
 from sandbox.bot.perception import PerceivedObstacle, PerceivedSnake, PerceptionState
 from sandbox.bot.safety_gate import BoostSafetyResult
@@ -293,6 +293,179 @@ def test_safe_pressure_does_not_apply_pressure_escape_score():
     assert metrics["score"] == 0.0
 
 
+def test_safe_but_collapsing_activates_pre_caution_scoring_after_repeated_frames():
+    heading = 0.0
+    candidate = _candidate_geometry(heading=heading, body=100.0, head=200.0)
+    controller = _FixedHeadingController(
+        _SampledGeometryAnalyzer(
+            [candidate],
+            {heading: _samples_with_clearance_delta(heading, start_body=100.0, future_body=90.0)},
+        ),
+        [heading],
+    )
+
+    decisions = [
+        controller.decide(_perception_state(), IntentContext(kind="survive"), observed_movement_heading=0.0)
+        for _ in range(controller.PRE_CAUTION_CONSECUTIVE_FRAMES)
+    ]
+    decision = decisions[-1]
+    telemetry = controller.telemetry(
+        decision,
+        controller.final_safety_invariant_check(_perception_state(), decision),
+    )
+
+    assert decision.pre_caution_squeeze_active is True
+    assert decision.selected_candidate.clearance_pressure_level == "safe"
+    assert decision.selected_candidate.pressure_escape_score < 0.0
+    assert telemetry["geometry_foundation_clearance_pressure_level"] == "safe"
+    assert telemetry["geometry_foundation_pre_caution_squeeze_active"] is True
+
+
+def test_single_noisy_negative_delta_does_not_trigger_pre_caution():
+    heading = 0.0
+    candidate = _candidate_geometry(heading=heading, body=100.0, head=200.0)
+    controller = _FixedHeadingController(
+        _SampledGeometryAnalyzer(
+            [candidate],
+            {heading: _samples_with_clearance_delta(heading, start_body=100.0, future_body=90.0)},
+        ),
+        [heading],
+    )
+
+    decision = controller.decide(_perception_state(), IntentContext(kind="survive"), observed_movement_heading=0.0)
+
+    assert decision.pre_caution_squeeze_active is False
+    assert decision.pre_caution_negative_body_delta_frames == 1
+    assert decision.selected_candidate.clearance_pressure_level == "safe"
+    assert decision.selected_candidate.pressure_escape_score == 0.0
+
+
+def test_pre_caution_penalizes_worsening_candidate_in_favor_of_reachable_improving():
+    worsening = _candidate_geometry(heading=0.0, body=120.0, head=200.0)
+    improving = _candidate_geometry(heading=0.2, body=100.0, head=200.0)
+    controller = _FixedHeadingController(
+        _SampledGeometryAnalyzer(
+            [worsening, improving],
+            {
+                worsening.heading: _samples_with_clearance_delta(
+                    worsening.heading,
+                    start_body=120.0,
+                    future_body=108.0,
+                ),
+                improving.heading: _samples_with_clearance_delta(
+                    improving.heading,
+                    start_body=100.0,
+                    future_body=112.0,
+                ),
+            },
+        ),
+        [worsening.heading, improving.heading],
+    )
+
+    for _ in range(controller.PRE_CAUTION_CONSECUTIVE_FRAMES - 1):
+        controller.decide(_perception_state(), IntentContext(kind="survive"), observed_movement_heading=0.0)
+    decision = controller.decide(_perception_state(), IntentContext(kind="survive"), observed_movement_heading=0.0)
+
+    assert decision.pre_caution_squeeze_active is True
+    assert decision.heading == pytest.approx(improving.heading)
+    assert decision.selected_candidate.pressure_escape_bucket == "improving"
+
+
+def test_expanded_candidate_generation_activates_when_no_escape_candidates_exist():
+    normal = [
+        _candidate_geometry(heading=0.0, body=55.0, head=200.0),
+        _candidate_geometry(heading=0.2, body=55.0, head=200.0),
+    ]
+    expanded = normal + [
+        _candidate_geometry(heading=0.4, body=55.0, head=200.0),
+        _candidate_geometry(heading=0.5, body=55.0, head=200.0),
+    ]
+    samples = {
+        candidate.heading: _samples_with_clearance_delta(
+            candidate.heading,
+            start_body=55.0,
+            future_body=50.0,
+        )
+        for candidate in expanded
+    }
+    controller = _ExpandableHeadingController(
+        _SampledGeometryAnalyzer(expanded, samples),
+        [candidate.heading for candidate in normal],
+        [candidate.heading for candidate in expanded],
+    )
+
+    decision = controller.decide(_perception_state(), IntentContext(kind="survive"), observed_movement_heading=0.0)
+
+    assert decision.escape_generation_expanded is True
+    assert decision.expanded_candidate_count > decision.normal_candidate_count
+    assert decision.escape_generation_reason == "caution_no_body_escape_candidates"
+
+
+def test_expanded_generation_adds_open_arc_biased_headings():
+    controller = GeometryFoundationController()
+    center = math.radians(60)
+
+    headings = controller._expanded_escape_headings(
+        _perception_state(),
+        IntentContext(kind="survive"),
+        movement_heading=0.0,
+        previous_selected_heading=None,
+        largest_open_arc=OpenArc(center, 90.0, None, None, 8),
+        normal_headings=[],
+    )
+
+    assert any(math.isclose(LiveGeometryAnalyzer.normalize_angle(heading - center), 0.0, abs_tol=1e-9) for heading in headings)
+    assert any(math.isclose(LiveGeometryAnalyzer.normalize_angle(heading - (center + math.radians(20))), 0.0, abs_tol=1e-9) for heading in headings)
+    assert any(math.isclose(LiveGeometryAnalyzer.normalize_angle(heading - (center - math.radians(20))), 0.0, abs_tol=1e-9) for heading in headings)
+
+
+def test_expanded_strong_escape_can_win_over_normal_worsening_candidates():
+    normal = [
+        _candidate_geometry(heading=0.0, body=55.0, head=200.0),
+        _candidate_geometry(heading=0.2, body=55.0, head=200.0),
+    ]
+    strong = _candidate_geometry(heading=0.45, body=55.0, head=200.0)
+    expanded = normal + [strong]
+    samples = {
+        normal[0].heading: _samples_with_clearance_delta(normal[0].heading, start_body=55.0, future_body=48.0),
+        normal[1].heading: _samples_with_clearance_delta(normal[1].heading, start_body=55.0, future_body=50.0),
+        strong.heading: _samples_with_clearance_delta(strong.heading, start_body=55.0, future_body=80.0),
+    }
+    controller = _ExpandableHeadingController(
+        _SampledGeometryAnalyzer(expanded, samples),
+        [candidate.heading for candidate in normal],
+        [candidate.heading for candidate in expanded],
+    )
+
+    decision = controller.decide(_perception_state(), IntentContext(kind="survive"), observed_movement_heading=0.0)
+
+    assert decision.escape_generation_expanded is True
+    assert decision.heading == pytest.approx(strong.heading)
+    assert decision.selected_candidate.from_expanded_generation is True
+    assert decision.selected_candidate.pressure_escape_bucket == "strong_escape"
+
+
+def test_expanded_generation_remains_off_in_open_safe_state_with_escape_candidates():
+    stable = _candidate_geometry(heading=0.0, body=140.0, head=200.0)
+    improving = _candidate_geometry(heading=0.2, body=130.0, head=200.0)
+    controller = _FixedHeadingController(
+        _SampledGeometryAnalyzer(
+            [stable, improving],
+            {
+                stable.heading: _samples_with_clearance_delta(stable.heading, start_body=140.0, future_body=142.0),
+                improving.heading: _samples_with_clearance_delta(improving.heading, start_body=130.0, future_body=150.0),
+            },
+        ),
+        [stable.heading, improving.heading],
+    )
+
+    decision = controller.decide(_perception_state(), IntentContext(kind="survive"), observed_movement_heading=0.0)
+
+    assert decision.selected_candidate.clearance_pressure_level == "safe"
+    assert decision.pre_caution_squeeze_active is False
+    assert decision.escape_generation_expanded is False
+
+
 def test_no_safe_ordering_uses_escape_bucket_after_clearance_and_reachability():
     controller = GeometryFoundationController()
     weak = _trajectory_candidate(heading=0.0)
@@ -351,6 +524,62 @@ class _FixedGeometryAnalyzer:
             samples = ()
 
         return _Swept()
+
+
+class _SampledGeometryAnalyzer(_FixedGeometryAnalyzer):
+    def __init__(self, candidates, samples_by_heading):
+        super().__init__(candidates)
+        self._samples_by_heading = {
+            round(heading, 10): samples
+            for heading, samples in samples_by_heading.items()
+        }
+
+    def swept_trajectory_clearance(self, perception, heading, **kwargs):
+        samples = self._samples_by_heading.get(round(heading, 10), ())
+
+        class _Swept:
+            pass
+
+        swept = _Swept()
+        swept.samples = samples
+        return swept
+
+
+class _ExpandableHeadingController(GeometryFoundationController):
+    def __init__(self, analyzer, normal_headings, expanded_headings):
+        super().__init__(analyzer=analyzer)
+        self._normal_headings = normal_headings
+        self._expanded_headings = expanded_headings
+
+    def candidate_headings(self, perception_state, intent, **kwargs):
+        return list(self._expanded_headings if kwargs.get("expanded") else self._normal_headings)
+
+
+def _samples_with_clearance_delta(heading, *, start_body, future_body, head=200.0, boundary=1000.0):
+    return (
+        TrajectorySample(
+            frame=0,
+            elapsed=0.0,
+            x=0.0,
+            y=0.0,
+            heading=heading,
+            body_clearance=start_body,
+            head_clearance=head,
+            boundary_clearance=boundary,
+            min_clearance=min(start_body, head, boundary),
+        ),
+        TrajectorySample(
+            frame=1,
+            elapsed=0.05,
+            x=math.cos(heading),
+            y=math.sin(heading),
+            heading=heading,
+            body_clearance=future_body,
+            head_clearance=head,
+            boundary_clearance=boundary,
+            min_clearance=min(future_body, head, boundary),
+        ),
+    )
 
 
 def test_geometry_foundation_controller_active_by_default():

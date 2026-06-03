@@ -71,6 +71,7 @@ class TrajectoryCandidate:
     pressure_escape_score: float = 0.0
     near_term_body_clearance_delta: float | None = None
     near_term_total_clearance_delta: float | None = None
+    from_expanded_generation: bool = False
 
 
 @dataclass(frozen=True)
@@ -97,6 +98,19 @@ class GeometryDecision:
     heading_flip_suppressed: bool = False
     heading_flip_reason: str | None = None
     selected_heading_delta: float | None = None
+    pre_caution_squeeze_active: bool = False
+    pre_caution_squeeze_reason: str | None = None
+    pre_caution_negative_body_delta_frames: int = 0
+    pre_caution_negative_total_delta_frames: int = 0
+    clearance_collapse_rate: float | None = None
+    escape_generation_expanded: bool = False
+    escape_generation_reason: str | None = None
+    normal_candidate_count: int = 0
+    expanded_candidate_count: int = 0
+    expanded_escape_candidate_count: int = 0
+    expanded_strong_escape_candidate_count: int = 0
+    open_arc_escape_heading: float | None = None
+    open_arc_escape_used: bool = False
 
 
 @dataclass(frozen=True)
@@ -153,6 +167,11 @@ class GeometryFoundationController:
     W_PRESSURE_ESCAPE_COLLISION = 3400.0
     NEAR_TERM_FLAT_DELTA = 4.0
     NEAR_TERM_STRONG_ESCAPE_DELTA = 18.0
+    PRE_CAUTION_NEGATIVE_BODY_DELTA = -4.0
+    PRE_CAUTION_NEGATIVE_TOTAL_DELTA = -4.0
+    PRE_CAUTION_CONSECUTIVE_FRAMES = 3
+    PRE_CAUTION_EFFECTIVE_TOTAL_MAX = 400.0
+    PRE_CAUTION_EFFECTIVE_TOTAL_MIN = 40.0
     ENEMY_INTENT_LOOKAHEAD_TIME = 0.5
     ENEMY_INTENT_SAFETY_MARGIN = 18.0
     ENEMY_TURN_UNCERTAINTY_MARGIN = 28.0
@@ -164,6 +183,8 @@ class GeometryFoundationController:
     ):
         self.analyzer = analyzer or LiveGeometryAnalyzer()
         self.strategy = strategy or Strategy("geometry_foundation_invariant")
+        self._pre_caution_negative_body_delta_frames = 0
+        self._pre_caution_negative_total_delta_frames = 0
 
     def derive_intent_context(self, perception_state) -> IntentContext:
         body_clearance = self._nearest_body_clearance(perception_state)
@@ -217,47 +238,116 @@ class GeometryFoundationController:
             headings,
             start_heading=movement_heading,
         )
-        samples_by_heading = {
-            round(candidate.heading, 10): self.analyzer.swept_trajectory_clearance(
-                perception_state,
-                candidate.heading,
-                start_heading=movement_heading,
-            ).samples
-            for candidate in analysis.candidate_geometry
-        }
-        candidates = tuple(
-            self._trajectory_candidate(
-                perception_state,
-                intent,
-                candidate,
-                samples_by_heading.get(round(candidate.heading, 10), ()),
-                movement_heading=movement_heading,
-                observed_movement_heading=observed_movement_heading,
-            )
-            for candidate in analysis.candidate_geometry
+        candidates = self._trajectory_candidates(
+            perception_state,
+            intent,
+            analysis.candidate_geometry,
+            movement_heading=movement_heading,
+            observed_movement_heading=observed_movement_heading,
+            scoring_pressure_level=pre_pressure,
         )
         if not candidates:
             fallback = self._empty_candidate(perception_state)
             candidates = (fallback,)
 
-        no_safe_candidate = all(candidate.rejection_reason is not None for candidate in candidates)
-        if no_safe_candidate:
-            ranked = sorted(candidates, key=self._least_bad_sort_key)
-            emergency_selection_reason = "all_candidates_collision_imminent"
-        else:
-            ranked = sorted(
-                candidates,
-                key=lambda item: (
-                    item.rejection_reason is not None,
-                    -item.total_score,
-                    -self._finite_or_default(item.min_total_clearance, -9999.0),
-                    item.reachable_within_horizon is False,
-                    item.turn_lag_penalty,
-                    abs(LiveGeometryAnalyzer.normalize_angle(item.heading - movement_heading)),
-                ),
+        normal_candidates = candidates
+        normal_candidate_count = len(normal_candidates)
+        normal_ranked, normal_no_safe, _normal_emergency = self._rank_candidates(
+            normal_candidates,
+            movement_heading,
+        )
+        pre_caution = self._pre_caution_squeeze_context(
+            pre_pressure,
+            normal_ranked[0],
+            normal_candidates,
+        )
+        scoring_pressure_level = "caution" if pre_caution["active"] else pre_pressure
+        if pre_caution["active"]:
+            candidates = self._trajectory_candidates(
+                perception_state,
+                intent,
+                analysis.candidate_geometry,
+                movement_heading=movement_heading,
+                observed_movement_heading=observed_movement_heading,
+                scoring_pressure_level=scoring_pressure_level,
+                pre_caution_squeeze_active=True,
             )
-            emergency_selection_reason = None
+            if not candidates:
+                candidates = normal_candidates
+
+        escape_generation_expanded = False
+        escape_generation_reason = None
+        expanded_candidate_count = len(candidates)
+        expanded_escape_candidate_count = 0
+        expanded_strong_escape_candidate_count = 0
+        open_arc_escape_heading = analysis.largest_open_arc.center_heading
+        open_arc_escape_used = False
+        if self._should_expand_escape_generation(
+            candidates,
+            pre_caution_active=bool(pre_caution["active"]),
+            pressure_level=scoring_pressure_level,
+        ):
+            escape_generation_expanded = True
+            escape_generation_reason = self._escape_generation_reason(
+                candidates,
+                pre_caution_active=bool(pre_caution["active"]),
+                pressure_level=scoring_pressure_level,
+            )
+            expanded_headings = self.candidate_headings(
+                perception_state,
+                intent,
+                movement_heading=movement_heading,
+                pressure_level=scoring_pressure_level,
+                previous_selected_heading=previous_selected_heading,
+                expanded=True,
+                base_analysis=analysis,
+            )
+            expanded_analysis = self.analyzer.analyze(
+                perception_state,
+                expanded_headings,
+                start_heading=movement_heading,
+            )
+            expanded_normalized = {
+                round(LiveGeometryAnalyzer.normalize_angle(heading), 10)
+                for heading in headings
+            }
+            candidates = self._trajectory_candidates(
+                perception_state,
+                intent,
+                expanded_analysis.candidate_geometry,
+                movement_heading=movement_heading,
+                observed_movement_heading=observed_movement_heading,
+                scoring_pressure_level=scoring_pressure_level,
+                pre_caution_squeeze_active=bool(pre_caution["active"]),
+                normal_heading_keys=expanded_normalized,
+            )
+            expanded_candidate_count = len(candidates)
+            expanded_escape_candidate_count = sum(
+                1
+                for candidate in candidates
+                if candidate.from_expanded_generation
+                and candidate.pressure_escape_bucket in {"improving", "strong_escape"}
+            )
+            expanded_strong_escape_candidate_count = sum(
+                1
+                for candidate in candidates
+                if candidate.from_expanded_generation
+                and candidate.pressure_escape_bucket == "strong_escape"
+            )
+            if expanded_analysis.largest_open_arc.center_heading is not None:
+                open_arc_escape_heading = expanded_analysis.largest_open_arc.center_heading
+
+        ranked, no_safe_candidate, emergency_selection_reason = self._rank_candidates(
+            candidates,
+            movement_heading,
+        )
         selected = ranked[0]
+        if open_arc_escape_heading is not None:
+            open_arc_escape_used = (
+                escape_generation_expanded
+                and abs(LiveGeometryAnalyzer.normalize_angle(selected.heading - open_arc_escape_heading))
+                <= math.radians(45.0)
+            )
         selected, flip_suppressed, flip_reason = self._suppress_heading_flip(
             selected,
             ranked,
@@ -295,6 +385,19 @@ class GeometryFoundationController:
             heading_flip_suppressed=flip_suppressed,
             heading_flip_reason=flip_reason,
             selected_heading_delta=selected_heading_delta,
+            pre_caution_squeeze_active=bool(pre_caution["active"]),
+            pre_caution_squeeze_reason=pre_caution["reason"],
+            pre_caution_negative_body_delta_frames=int(pre_caution["body_frames"]),
+            pre_caution_negative_total_delta_frames=int(pre_caution["total_frames"]),
+            clearance_collapse_rate=pre_caution["collapse_rate"],
+            escape_generation_expanded=escape_generation_expanded,
+            escape_generation_reason=escape_generation_reason,
+            normal_candidate_count=normal_candidate_count,
+            expanded_candidate_count=expanded_candidate_count,
+            expanded_escape_candidate_count=expanded_escape_candidate_count,
+            expanded_strong_escape_candidate_count=expanded_strong_escape_candidate_count,
+            open_arc_escape_heading=open_arc_escape_heading,
+            open_arc_escape_used=open_arc_escape_used,
         )
 
     def final_safety_invariant_check(
@@ -337,6 +440,9 @@ class GeometryFoundationController:
         *,
         movement_heading: float | None = None,
         pressure_level: str = "safe",
+        previous_selected_heading: float | None = None,
+        expanded: bool = False,
+        base_analysis: object | None = None,
     ) -> list[float]:
         headings = [
             index * math.tau / self.SAMPLE_COUNT
@@ -359,7 +465,7 @@ class GeometryFoundationController:
         if perception_state.boundary_distance < self.BOUNDARY_LOW_CLEARANCE * 2:
             headings.append(math.atan2(-perception_state.my_head.y, -perception_state.my_head.x))
 
-        base_analysis = self.analyzer.analyze(
+        base_analysis = base_analysis or self.analyzer.analyze(
             perception_state,
             headings,
             start_heading=start_heading,
@@ -372,6 +478,15 @@ class GeometryFoundationController:
                 key=lambda candidate: self._finite_or_default(candidate.swept_min_total_clearance, -9999.0),
             )
             headings.append(best_swept.heading)
+        if expanded:
+            headings.extend(self._expanded_escape_headings(
+                perception_state,
+                intent,
+                movement_heading=start_heading,
+                previous_selected_heading=previous_selected_heading,
+                largest_open_arc=base_analysis.largest_open_arc,
+                normal_headings=headings,
+            ))
         return LiveGeometryAnalyzer._unique_headings(headings)
 
     def telemetry(
@@ -458,6 +573,19 @@ class GeometryFoundationController:
             "geometry_foundation_legacy_head_clearance_used": selected.legacy_head_clearance_used,
             "geometry_foundation_effective_clearance_source": selected.effective_clearance_source,
             "geometry_foundation_clearance_pressure_level": selected.clearance_pressure_level,
+            "geometry_foundation_pre_caution_squeeze_active": decision.pre_caution_squeeze_active,
+            "geometry_foundation_pre_caution_squeeze_reason": decision.pre_caution_squeeze_reason,
+            "geometry_foundation_pre_caution_negative_body_delta_frames": decision.pre_caution_negative_body_delta_frames,
+            "geometry_foundation_pre_caution_negative_total_delta_frames": decision.pre_caution_negative_total_delta_frames,
+            "geometry_foundation_clearance_collapse_rate": decision.clearance_collapse_rate,
+            "geometry_foundation_escape_generation_expanded": decision.escape_generation_expanded,
+            "geometry_foundation_escape_generation_reason": decision.escape_generation_reason,
+            "geometry_foundation_normal_candidate_count": decision.normal_candidate_count,
+            "geometry_foundation_expanded_candidate_count": decision.expanded_candidate_count,
+            "geometry_foundation_expanded_escape_candidate_count": decision.expanded_escape_candidate_count,
+            "geometry_foundation_expanded_strong_escape_candidate_count": decision.expanded_strong_escape_candidate_count,
+            "geometry_foundation_open_arc_escape_heading": decision.open_arc_escape_heading,
+            "geometry_foundation_open_arc_escape_used": decision.open_arc_escape_used,
             "geometry_foundation_no_safe_candidate": decision.no_safe_candidate,
             "geometry_foundation_emergency_selection_reason": decision.emergency_selection_reason,
             "geometry_foundation_observed_movement_heading": observed_movement_heading,
@@ -573,7 +701,73 @@ class GeometryFoundationController:
             "pressure_escape_score": candidate.pressure_escape_score,
             "near_term_body_clearance_delta": candidate.near_term_body_clearance_delta,
             "near_term_total_clearance_delta": candidate.near_term_total_clearance_delta,
+            "from_expanded_generation": candidate.from_expanded_generation,
         }
+
+    def _trajectory_candidates(
+        self,
+        perception_state,
+        intent: IntentContext,
+        candidate_geometry: tuple[CandidateGeometry, ...],
+        *,
+        movement_heading: float | None,
+        observed_movement_heading: float | None,
+        scoring_pressure_level: str,
+        pre_caution_squeeze_active: bool = False,
+        normal_heading_keys: set[float] | None = None,
+    ) -> tuple[TrajectoryCandidate, ...]:
+        return tuple(
+            self._trajectory_candidate(
+                perception_state,
+                intent,
+                candidate,
+                self.analyzer.swept_trajectory_clearance(
+                    perception_state,
+                    candidate.heading,
+                    start_heading=movement_heading,
+                ).samples,
+                movement_heading=movement_heading,
+                observed_movement_heading=observed_movement_heading,
+                scoring_pressure_level=scoring_pressure_level,
+                pre_caution_squeeze_active=pre_caution_squeeze_active,
+                from_expanded_generation=(
+                    normal_heading_keys is not None
+                    and round(LiveGeometryAnalyzer.normalize_angle(candidate.heading), 10)
+                    not in normal_heading_keys
+                ),
+            )
+            for candidate in candidate_geometry
+        )
+
+    def _rank_candidates(
+        self,
+        candidates: tuple[TrajectoryCandidate, ...],
+        movement_heading: float,
+    ) -> tuple[list[TrajectoryCandidate], bool, str | None]:
+        no_safe_candidate = all(candidate.rejection_reason is not None for candidate in candidates)
+        if no_safe_candidate:
+            return (
+                sorted(candidates, key=self._least_bad_sort_key),
+                True,
+                "all_candidates_collision_imminent",
+            )
+        return (
+            sorted(
+                candidates,
+                key=lambda item: (
+                    item.rejection_reason is not None,
+                    -item.total_score,
+                    -self._finite_or_default(item.min_total_clearance, -9999.0),
+                    item.reachable_within_horizon is False,
+                    item.turn_lag_penalty,
+                    -self._pressure_escape_bucket_rank(item.pressure_escape_bucket),
+                    -self._finite_or_default(item.near_term_body_clearance_delta, -9999.0),
+                    abs(LiveGeometryAnalyzer.normalize_angle(item.heading - movement_heading)),
+                ),
+            ),
+            False,
+            None,
+        )
 
     def _trajectory_candidate(
         self,
@@ -584,6 +778,9 @@ class GeometryFoundationController:
         *,
         movement_heading: float | None = None,
         observed_movement_heading: float | None = None,
+        scoring_pressure_level: str | None = None,
+        pre_caution_squeeze_active: bool = False,
+        from_expanded_generation: bool = False,
     ) -> TrajectoryCandidate:
         min_total = candidate.swept_min_total_clearance
         min_body = candidate.swept_min_body_clearance
@@ -614,24 +811,31 @@ class GeometryFoundationController:
             survival_score -= self.COLLISION_PENALTY
         if self._less_than(min_total, -perception_state.my_radius):
             survival_score -= self.DEEP_NEGATIVE_PENALTY
+        public_pressure_level = self._clearance_pressure_level(min_body, min_head)
+        active_pressure_level = self._stronger_pressure_level(
+            public_pressure_level,
+            scoring_pressure_level,
+        )
         reachability = self._reachability_metrics(
             perception_state,
             candidate.heading,
             movement_heading,
-            self._clearance_pressure_level(min_body, min_head),
+            active_pressure_level,
         )
         survival_score -= reachability["turn_lag_penalty"]
         enemy_intent = self._enemy_head_intercept_metrics(perception_state, samples, candidate.heading)
         survival_score -= enemy_intent["penalty"]
         pressure_bucket = self._pressure_escape_metrics(
             samples,
-            pressure_level=self._clearance_pressure_level(min_body, min_head),
+            pressure_level=active_pressure_level,
             effective_source=effective["source"],
             reachable=reachability["reachable"],
             enemy_head_intercept_risk=enemy_intent["risk"],
         )
         survival_score += pressure_bucket["score"]
         intent_score = self._intent_score(perception_state, intent, candidate)
+        if active_pressure_level in {"caution", "danger", "collision"} and self._body_pressure_source(effective["source"]):
+            intent_score *= 0.2
         turn_cost_score = -abs(
             LiveGeometryAnalyzer.normalize_angle(candidate.heading - reachability["movement_heading"])
         ) * self.W_TURN_COST
@@ -669,7 +873,7 @@ class GeometryFoundationController:
             legacy_body_clearance_used=bool(effective["legacy_body_used"]),
             legacy_head_clearance_used=bool(effective["legacy_head_used"]),
             effective_clearance_source=effective["source"],
-            clearance_pressure_level=self._clearance_pressure_level(min_body, min_head),
+            clearance_pressure_level=public_pressure_level,
             observed_movement_heading=observed_movement_heading,
             turn_limited_heading=reachability["turn_limited_heading"],
             effective_command_heading=reachability["turn_limited_heading"],
@@ -693,6 +897,7 @@ class GeometryFoundationController:
             pressure_escape_score=pressure_bucket["score"],
             near_term_body_clearance_delta=pressure_bucket["body_delta"],
             near_term_total_clearance_delta=pressure_bucket["total_delta"],
+            from_expanded_generation=from_expanded_generation,
         )
 
     @classmethod
@@ -830,6 +1035,195 @@ class GeometryFoundationController:
             "total_delta": total_delta,
         }
 
+    def _pre_caution_squeeze_context(
+        self,
+        pressure_level: str,
+        selected: TrajectoryCandidate,
+        candidates: tuple[TrajectoryCandidate, ...],
+    ) -> dict[str, object]:
+        if pressure_level != "safe":
+            self._pre_caution_negative_body_delta_frames = 0
+            self._pre_caution_negative_total_delta_frames = 0
+            return {
+                "active": False,
+                "reason": None,
+                "body_frames": 0,
+                "total_frames": 0,
+                "collapse_rate": None,
+            }
+        body_delta = selected.near_term_body_clearance_delta
+        total_delta = selected.near_term_total_clearance_delta
+        if self._less_or_equal(body_delta, self.PRE_CAUTION_NEGATIVE_BODY_DELTA):
+            self._pre_caution_negative_body_delta_frames += 1
+        else:
+            self._pre_caution_negative_body_delta_frames = 0
+        if self._less_or_equal(total_delta, self.PRE_CAUTION_NEGATIVE_TOTAL_DELTA):
+            self._pre_caution_negative_total_delta_frames += 1
+        else:
+            self._pre_caution_negative_total_delta_frames = 0
+
+        collapse_values = [
+            float(value)
+            for value in (body_delta, total_delta)
+            if isinstance(value, (int, float)) and math.isfinite(float(value))
+        ]
+        collapse_rate = min(collapse_values) if collapse_values else None
+        effective_total = selected.effective_total_clearance
+        body_escape_count = self._body_escape_candidate_count(candidates)
+        strong_escape_count = self._strong_escape_candidate_count(candidates)
+        active = (
+            self._pre_caution_negative_body_delta_frames >= self.PRE_CAUTION_CONSECUTIVE_FRAMES
+            and isinstance(effective_total, (int, float))
+            and self.PRE_CAUTION_EFFECTIVE_TOTAL_MIN <= effective_total <= self.PRE_CAUTION_EFFECTIVE_TOTAL_MAX
+            and (
+                selected.pressure_escape_bucket == "worsening"
+                or body_escape_count == 0
+                or strong_escape_count == 0
+            )
+        )
+        reason = None
+        if active:
+            reason = "safe_body_clearance_collapsing"
+            if body_escape_count == 0:
+                reason = "safe_body_clearance_collapsing_no_escape_candidates"
+            elif strong_escape_count == 0:
+                reason = "safe_body_clearance_collapsing_no_strong_escape"
+        return {
+            "active": active,
+            "reason": reason,
+            "body_frames": self._pre_caution_negative_body_delta_frames,
+            "total_frames": self._pre_caution_negative_total_delta_frames,
+            "collapse_rate": collapse_rate,
+        }
+
+    def _should_expand_escape_generation(
+        self,
+        candidates: tuple[TrajectoryCandidate, ...],
+        *,
+        pre_caution_active: bool,
+        pressure_level: str,
+    ) -> bool:
+        if not candidates:
+            return False
+        under_pressure = pre_caution_active or pressure_level in {"caution", "danger", "collision"}
+        if not under_pressure:
+            under_pressure = any(
+                candidate.clearance_pressure_level in {"caution", "danger", "collision"}
+                for candidate in candidates
+            )
+        if not under_pressure:
+            return False
+        body_escape_count = self._body_escape_candidate_count(candidates)
+        strong_escape_count = self._strong_escape_candidate_count(candidates)
+        all_flat_or_worse = all(
+            candidate.pressure_escape_bucket in {"worsening", "flat"}
+            for candidate in candidates
+        )
+        return body_escape_count == 0 or strong_escape_count == 0 or all_flat_or_worse
+
+    def _escape_generation_reason(
+        self,
+        candidates: tuple[TrajectoryCandidate, ...],
+        *,
+        pre_caution_active: bool,
+        pressure_level: str,
+    ) -> str:
+        body_escape_count = self._body_escape_candidate_count(candidates)
+        strong_escape_count = self._strong_escape_candidate_count(candidates)
+        if pre_caution_active:
+            return "pre_caution_squeeze"
+        candidate_pressure = self._strongest_candidate_pressure(candidates)
+        effective_pressure = self._stronger_pressure_level(pressure_level, candidate_pressure)
+        if body_escape_count == 0:
+            return f"{effective_pressure}_no_body_escape_candidates"
+        if strong_escape_count == 0:
+            return f"{effective_pressure}_no_strong_escape_candidates"
+        return f"{effective_pressure}_flat_or_worsening_candidates"
+
+    @classmethod
+    def _strongest_candidate_pressure(cls, candidates: tuple[TrajectoryCandidate, ...]) -> str:
+        strongest = "safe"
+        for candidate in candidates:
+            strongest = cls._stronger_pressure_level(strongest, candidate.clearance_pressure_level)
+        return strongest
+
+    @classmethod
+    def _body_escape_candidate_count(cls, candidates: tuple[TrajectoryCandidate, ...]) -> int:
+        return sum(
+            1
+            for candidate in candidates
+            if candidate.pressure_escape_bucket in {"improving", "strong_escape"}
+        )
+
+    @classmethod
+    def _strong_escape_candidate_count(cls, candidates: tuple[TrajectoryCandidate, ...]) -> int:
+        return sum(
+            1
+            for candidate in candidates
+            if candidate.pressure_escape_bucket == "strong_escape"
+        )
+
+    def _expanded_escape_headings(
+        self,
+        perception_state,
+        intent: IntentContext,
+        *,
+        movement_heading: float,
+        previous_selected_heading: float | None,
+        largest_open_arc,
+        normal_headings: list[float],
+    ) -> list[float]:
+        headings = list(normal_headings)
+        offsets = [
+            math.radians(degrees)
+            for degrees in (10, 20, 30, 45, 60, 90)
+        ]
+        centers = [movement_heading, perception_state.my_angle]
+        if isinstance(previous_selected_heading, (int, float)):
+            centers.append(float(previous_selected_heading))
+        if intent.target_x is not None and intent.target_y is not None:
+            centers.append(math.atan2(
+                intent.target_y - perception_state.my_head.y,
+                intent.target_x - perception_state.my_head.x,
+            ))
+        for center in centers:
+            headings.append(center)
+            for offset in offsets:
+                headings.append(LiveGeometryAnalyzer.normalize_angle(center + offset))
+                headings.append(LiveGeometryAnalyzer.normalize_angle(center - offset))
+
+        if largest_open_arc.center_heading is not None:
+            headings.append(largest_open_arc.center_heading)
+            for degrees in (10, 20, 30, 45):
+                offset = math.radians(degrees)
+                headings.append(LiveGeometryAnalyzer.normalize_angle(largest_open_arc.center_heading + offset))
+                headings.append(LiveGeometryAnalyzer.normalize_angle(largest_open_arc.center_heading - offset))
+
+        body_pressure_heading = self._nearest_body_pressure_heading(perception_state)
+        if body_pressure_heading is not None:
+            away = LiveGeometryAnalyzer.normalize_angle(body_pressure_heading + math.pi)
+            headings.append(away)
+            for degrees in (10, 20, 30, 45):
+                offset = math.radians(degrees)
+                headings.append(LiveGeometryAnalyzer.normalize_angle(away + offset))
+                headings.append(LiveGeometryAnalyzer.normalize_angle(away - offset))
+
+        headings.extend(index * math.tau / (self.SAMPLE_COUNT * 2) for index in range(self.SAMPLE_COUNT * 2))
+        return headings
+
+    @staticmethod
+    def _nearest_body_pressure_heading(perception_state) -> float | None:
+        if not perception_state.visible_obstacles:
+            return None
+        nearest = min(
+            perception_state.visible_obstacles,
+            key=lambda obstacle: obstacle.distance - (perception_state.my_radius + obstacle.radius),
+        )
+        return math.atan2(
+            nearest.pos.y - perception_state.my_head.y,
+            nearest.pos.x - perception_state.my_head.x,
+        )
+
     @classmethod
     def _pressure_escape_bucket(
         cls,
@@ -879,6 +1273,18 @@ class GeometryFoundationController:
     @staticmethod
     def _body_pressure_source(source: object) -> bool:
         return isinstance(source, str) and "body" in source
+
+    @staticmethod
+    def _stronger_pressure_level(left: str | None, right: str | None) -> str:
+        ranks = {
+            "safe": 0,
+            "caution": 1,
+            "danger": 2,
+            "collision": 3,
+        }
+        left_level = left if left in ranks else "safe"
+        right_level = right if right in ranks else "safe"
+        return left_level if ranks[left_level] >= ranks[right_level] else right_level
 
     @staticmethod
     def _pressure_escape_bucket_rank(bucket: str) -> int:

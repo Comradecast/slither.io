@@ -1001,6 +1001,19 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
             "geometry_foundation_legacy_head_clearance_used": False,
             "geometry_foundation_effective_clearance_source": "legacy_body",
             "geometry_foundation_clearance_pressure_level": "caution",
+            "geometry_foundation_pre_caution_squeeze_active": True,
+            "geometry_foundation_pre_caution_squeeze_reason": "safe_body_clearance_collapsing_no_escape_candidates",
+            "geometry_foundation_pre_caution_negative_body_delta_frames": 3,
+            "geometry_foundation_pre_caution_negative_total_delta_frames": 2,
+            "geometry_foundation_clearance_collapse_rate": -8.0,
+            "geometry_foundation_escape_generation_expanded": True,
+            "geometry_foundation_escape_generation_reason": "pre_caution_squeeze",
+            "geometry_foundation_normal_candidate_count": 50,
+            "geometry_foundation_expanded_candidate_count": 86,
+            "geometry_foundation_expanded_escape_candidate_count": 4,
+            "geometry_foundation_expanded_strong_escape_candidate_count": 1,
+            "geometry_foundation_open_arc_escape_heading": 0.75,
+            "geometry_foundation_open_arc_escape_used": True,
             "geometry_foundation_no_safe_candidate": False,
             "geometry_foundation_emergency_selection_reason": None,
             "geometry_foundation_observed_movement_heading": 1.0,
@@ -1249,6 +1262,19 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["geometry_foundation_legacy_head_clearance_used"] is False
     assert record["geometry_foundation_effective_clearance_source"] == "legacy_body"
     assert record["geometry_foundation_clearance_pressure_level"] == "caution"
+    assert record["geometry_foundation_pre_caution_squeeze_active"] is True
+    assert record["geometry_foundation_pre_caution_squeeze_reason"] == "safe_body_clearance_collapsing_no_escape_candidates"
+    assert record["geometry_foundation_pre_caution_negative_body_delta_frames"] == 3
+    assert record["geometry_foundation_pre_caution_negative_total_delta_frames"] == 2
+    assert record["geometry_foundation_clearance_collapse_rate"] == -8.0
+    assert record["geometry_foundation_escape_generation_expanded"] is True
+    assert record["geometry_foundation_escape_generation_reason"] == "pre_caution_squeeze"
+    assert record["geometry_foundation_normal_candidate_count"] == 50
+    assert record["geometry_foundation_expanded_candidate_count"] == 86
+    assert record["geometry_foundation_expanded_escape_candidate_count"] == 4
+    assert record["geometry_foundation_expanded_strong_escape_candidate_count"] == 1
+    assert record["geometry_foundation_open_arc_escape_heading"] == 0.75
+    assert record["geometry_foundation_open_arc_escape_used"] is True
     assert record["geometry_foundation_no_safe_candidate"] is False
     assert record["geometry_foundation_observed_movement_heading"] == 1.0
     assert record["geometry_foundation_selected_vs_observed_heading_error"] is None

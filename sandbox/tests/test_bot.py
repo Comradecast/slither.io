@@ -106,6 +106,30 @@ def test_geometry_foundation_last_decision_includes_boost_telemetry_fields():
     assert decision["final_boost"] is False
 
 
+def test_geometry_foundation_last_decision_includes_pre_caution_and_expansion_telemetry_fields():
+    snake = Snake(1, 0, 0, 0)
+    controller = BotController(snake)
+    action = controller.update([snake], [])
+    decision = controller.last_decision
+
+    assert decision["controller_architecture"] == "geometry_foundation"
+    assert "geometry_foundation_pre_caution_squeeze_active" in decision
+    assert "geometry_foundation_pre_caution_squeeze_reason" in decision
+    assert "geometry_foundation_pre_caution_negative_body_delta_frames" in decision
+    assert "geometry_foundation_pre_caution_negative_total_delta_frames" in decision
+    assert "geometry_foundation_clearance_collapse_rate" in decision
+    assert "geometry_foundation_escape_generation_expanded" in decision
+    assert "geometry_foundation_escape_generation_reason" in decision
+    assert "geometry_foundation_normal_candidate_count" in decision
+    assert "geometry_foundation_expanded_candidate_count" in decision
+    assert "geometry_foundation_expanded_escape_candidate_count" in decision
+    assert "geometry_foundation_expanded_strong_escape_candidate_count" in decision
+    assert "geometry_foundation_open_arc_escape_heading" in decision
+    assert "geometry_foundation_open_arc_escape_used" in decision
+    assert action.boost is False
+    assert decision["geometry_foundation_final_boost"] is False
+
+
 def test_perception_includes_snake_state():
     s = Snake(1, 100, 200, 1.5)
     p = Perception()

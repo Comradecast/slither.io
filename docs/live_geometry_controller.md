@@ -144,6 +144,23 @@ pressure these buckets bias active geometry scoring toward reachable candidates
 that expand clearance immediately. Safe-pressure frames keep normal scoring.
 Boost policy is unchanged.
 
+The active foundation now has an internal pre-caution squeeze response for live
+recordings where public pressure is still `safe` but body clearance is
+collapsing over consecutive frames. The public pressure label remains unchanged;
+only escape scoring is escalated to caution-like body-pressure behavior. When
+normal candidates contain no useful improving or strong body escape under
+pre-caution/caution/danger/collision pressure, candidate generation expands
+before final scoring. The expanded set adds high-resolution offsets around the
+movement/current/previous selected headings, largest-open-arc center and its
+offsets, a heading away from nearest body pressure, and a denser full-circle
+sweep. This is still the same geometry foundation controller, not a grid-only
+rewrite or competing controller.
+
+Render/interpolated browser position and turn-scale diagnostics remain
+telemetry-only. They are not used by this candidate generation/scoring patch.
+Official live Slither.io recordings remain the performance ground truth;
+sandbox tests only prove the narrow invariants.
+
 ## Telemetry Fields
 
 Controller comparison:
@@ -249,6 +266,19 @@ geometry_foundation_legacy_body_clearance_used
 geometry_foundation_legacy_head_clearance_used
 geometry_foundation_effective_clearance_source
 geometry_foundation_clearance_pressure_level
+geometry_foundation_pre_caution_squeeze_active
+geometry_foundation_pre_caution_squeeze_reason
+geometry_foundation_pre_caution_negative_body_delta_frames
+geometry_foundation_pre_caution_negative_total_delta_frames
+geometry_foundation_clearance_collapse_rate
+geometry_foundation_escape_generation_expanded
+geometry_foundation_escape_generation_reason
+geometry_foundation_normal_candidate_count
+geometry_foundation_expanded_candidate_count
+geometry_foundation_expanded_escape_candidate_count
+geometry_foundation_expanded_strong_escape_candidate_count
+geometry_foundation_open_arc_escape_heading
+geometry_foundation_open_arc_escape_used
 geometry_foundation_no_safe_candidate
 geometry_foundation_emergency_selection_reason
 geometry_foundation_observed_movement_heading

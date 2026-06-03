@@ -112,6 +112,21 @@ During danger/collision pressure, the controller also suppresses abrupt selected
 heading flips relative to the prior geometry heading unless the flip is
 materially safer. This is a geometric ranking guard, not a mode or cooldown.
 
+`pre_caution_squeeze_active` is an internal scoring condition, not a public
+pressure label. When the official clearance pressure remains `safe` but
+near-term body clearance has collapsed for multiple consecutive frames while
+effective total clearance is still positive and local escape candidates are
+weak, geometry foundation scores escape candidates with caution-like body
+pressure weights. Telemetry records both facts:
+
+```text
+geometry_foundation_clearance_pressure_level = "safe"
+geometry_foundation_pre_caution_squeeze_active = true
+```
+
+This does not promote render/interpolated browser position or turn-scale
+diagnostics into control. Those browser diagnostics remain telemetry-only.
+
 ## Intent Bias
 
 Intent does not command headings. It only adds modest utility after survival
@@ -212,6 +227,23 @@ Strong reachable escapes are preferred under body pressure. Safe pressure frames
 still report the bucket, but pressure escape score remains zero. Boost behavior
 and legacy authority remain unchanged.
 
+If normal candidates provide no useful body escape under pre-caution,
+caution, danger, or collision pressure, the controller expands candidate
+generation before final ranking. The expanded set keeps the normal headings and
+adds higher-resolution offsets around current movement/current/previous
+selected headings, offsets around the largest open arc center, a heading away
+from the nearest local body-pressure direction, and a denser full-circle sweep.
+This was needed because live recordings showed frames where scoring could not
+choose an improving escape because none existed in the normal candidate set.
+
+Under pre-caution/caution/danger/collision body pressure, worsening candidates
+receive large escape penalties, flat candidates are only acceptable when no
+better reachable improving candidate exists, and strong reachable escapes beat
+normal improving candidates unless enemy head intercept risk is materially
+worse. No-safe ordering remains least-bad and now keeps escape bucket and
+near-term delta ahead of secondary clearance details after total clearance and
+reachability.
+
 ## Telemetry
 
 Key fields:
@@ -245,6 +277,19 @@ geometry_foundation_legacy_body_clearance_used
 geometry_foundation_legacy_head_clearance_used
 geometry_foundation_effective_clearance_source
 geometry_foundation_clearance_pressure_level
+geometry_foundation_pre_caution_squeeze_active
+geometry_foundation_pre_caution_squeeze_reason
+geometry_foundation_pre_caution_negative_body_delta_frames
+geometry_foundation_pre_caution_negative_total_delta_frames
+geometry_foundation_clearance_collapse_rate
+geometry_foundation_escape_generation_expanded
+geometry_foundation_escape_generation_reason
+geometry_foundation_normal_candidate_count
+geometry_foundation_expanded_candidate_count
+geometry_foundation_expanded_escape_candidate_count
+geometry_foundation_expanded_strong_escape_candidate_count
+geometry_foundation_open_arc_escape_heading
+geometry_foundation_open_arc_escape_used
 geometry_foundation_no_safe_candidate
 geometry_foundation_emergency_selection_reason
 geometry_foundation_observed_movement_heading
