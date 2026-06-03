@@ -63,7 +63,7 @@ The fields in this section are the current bridge contract, not necessarily the 
 | `my_snake_id` | Current | Explicit browser snake id for the player object when present, or the last known id on a terminal death packet. |
 | `session_event_type` | Current | Explicit scalar session transition type, such as `death`; `null` on normal frames. |
 | `session_state_reason` | Current | Optional scalar reason for a session-state packet, such as `player_not_alive`. |
-| `start_screen_visible` | Current | Explicit DOM-derived flag for visible start/login UI; used to diagnose page reset when snake globals look stale. |
+| `start_screen_visible` | Current | Explicit DOM-derived flag for visible start/login UI; diagnostic unless backed by missing snake, `playing == false`, `dead_mtm_active`, or another hard session-end signal. |
 | `login_visible` | Current | DOM visibility for `#login`. |
 | `play_visible` | Current | DOM visibility for `#playh`. |
 | `lastscore_visible` | Current | DOM visibility for `#lastscore`. |
@@ -256,6 +256,15 @@ alter bot control, heading selection, geometry scoring, enemy-intent
 prediction, pressure buckets, or boost policy. Future work may compare logic
 geometry against render geometry before promoting any field into controller
 behavior.
+
+`start_screen_visible` alone does not finalize an active auto recording when a
+playable `my_snake` with the active recording snake id is still present. In
+that overlap/stale-DOM state, the bridge suppresses the start-screen auto-stop
+and records `recording_start_screen_candidate`,
+`recording_start_screen_stop_suppressed`, and
+`recording_start_screen_stop_suppression_reason = "playable_snake_present"`.
+This prevents repeated short false recordings while the page reports both a
+playable snake and visible start-screen DOM.
 
 Geometry danger telemetry does not itself stop recordings. Fields such as
 collision-imminent, no-safe-candidate, negative clearance, or collision pressure

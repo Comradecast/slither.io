@@ -90,6 +90,10 @@ def create_runtime_state() -> dict[str, object]:
         "recording_last_liveness_seen_frame": None,
         "recording_last_session_event_type": None,
         "recording_liveness_warning_count": 0,
+        "recording_start_screen_candidate": False,
+        "recording_start_screen_stop_suppressed": False,
+        "recording_start_screen_stop_suppression_reason": None,
+        "recording_start_screen_suppression_log_count": 0,
         "behavior_mode": "normal",
         "active_client_id": None,
         "next_client_id": 0,
@@ -1017,6 +1021,15 @@ def append_recording_record(
             "recording_last_session_event_type": runtime_state.get(
                 "recording_last_session_event_type"
             ),
+            "recording_start_screen_candidate": runtime_state.get(
+                "recording_start_screen_candidate"
+            ) is True,
+            "recording_start_screen_stop_suppressed": runtime_state.get(
+                "recording_start_screen_stop_suppressed"
+            ) is True,
+            "recording_start_screen_stop_suppression_reason": runtime_state.get(
+                "recording_start_screen_stop_suppression_reason"
+            ),
             "extension_connection_id": runtime_state.get("active_client_id"),
             "extension_protocol_version": client_recording_protocol_version(raw_data),
         })
@@ -1050,6 +1063,10 @@ def finalize_recording_session(runtime_state: dict[str, object], *, reason: str)
     runtime_state["recording_last_liveness_seen_frame"] = None
     runtime_state["recording_last_session_event_type"] = None
     runtime_state["recording_liveness_warning_count"] = 0
+    runtime_state["recording_start_screen_candidate"] = False
+    runtime_state["recording_start_screen_stop_suppressed"] = False
+    runtime_state["recording_start_screen_stop_suppression_reason"] = None
+    runtime_state["recording_start_screen_suppression_log_count"] = 0
     if result.get("source") == "bot_control" and session.get("recording_source") == "auto":
         print(
             f"Auto session recording finished: {result['path']} "
@@ -1104,6 +1121,13 @@ def recording_response_fields(runtime_state: dict[str, object]) -> dict[str, obj
         "recording_path": recording_path,
         "recording_source": active_recording_source(runtime_state),
         "recording_snake_id": runtime_state.get("recording_snake_id"),
+        "recording_start_screen_candidate": runtime_state.get("recording_start_screen_candidate") is True,
+        "recording_start_screen_stop_suppressed": (
+            runtime_state.get("recording_start_screen_stop_suppressed") is True
+        ),
+        "recording_start_screen_stop_suppression_reason": runtime_state.get(
+            "recording_start_screen_stop_suppression_reason"
+        ),
     }
 
 
@@ -1142,7 +1166,11 @@ def auto_recording_stop_reason(runtime_state: dict[str, object], data: dict[str,
     )
     if session_event_type == "death":
         return "death_event"
-    if session_event_type in {"start_screen", "session_end"}:
+    if session_event_type == "start_screen" or data.get("start_screen_visible") is True:
+        if _should_stop_auto_recording_for_start_screen(runtime_state, data):
+            return "start_screen"
+        return None
+    if session_event_type == "session_end":
         return str(session_event_type)
     snake_data = data.get("my_snake")
     if not isinstance(snake_data, dict):
@@ -1166,6 +1194,45 @@ def auto_recording_stop_reason(runtime_state: dict[str, object], data: dict[str,
     if recording_snake_id is not None and snake_id is not None and snake_id != recording_snake_id:
         return "snake_id_changed"
     return None
+
+
+def _should_stop_auto_recording_for_start_screen(
+    runtime_state: dict[str, object],
+    data: dict[str, object],
+) -> bool:
+    runtime_state["recording_start_screen_candidate"] = True
+    runtime_state["recording_start_screen_stop_suppressed"] = False
+    runtime_state["recording_start_screen_stop_suppression_reason"] = None
+    snake_data = data.get("my_snake") if isinstance(data.get("my_snake"), dict) else None
+    recording_snake_id = runtime_state.get("recording_snake_id")
+    snake_id = browser_snake_id(snake_data)
+    if data.get("game_dead_mtm_active") is True:
+        return True
+    if data.get("playing") is False:
+        return True
+    if snake_data is None:
+        return True
+    if snake_data.get("playing") is False:
+        return True
+    if snake_data.get("dead") is True:
+        return True
+    if snake_data.get("alive") is False:
+        return True
+    if recording_snake_id is not None and snake_id is not None and snake_id != recording_snake_id:
+        return True
+    if data.get("my_snake_present") is False:
+        return True
+
+    runtime_state["recording_start_screen_stop_suppressed"] = True
+    runtime_state["recording_start_screen_stop_suppression_reason"] = "playable_snake_present"
+    log_count = int(runtime_state.get("recording_start_screen_suppression_log_count", 0))
+    if log_count == 0 or log_count % 300 == 0:
+        print(
+            "Auto recording start-screen stop suppressed: "
+            f"playable snake still present snake_id={snake_id}"
+        )
+    runtime_state["recording_start_screen_suppression_log_count"] = log_count + 1
+    return False
 
 
 def auto_recording_stop_event(runtime_state: dict[str, object], data: dict[str, object], reason: str) -> dict[str, object]:
@@ -1206,6 +1273,10 @@ def start_auto_recording_if_needed(runtime_state: dict[str, object], data: dict[
     runtime_state["recording_enabled"] = True
     runtime_state["recording_snake_id"] = snake_id
     runtime_state["recording_missing_frame_count"] = 0
+    runtime_state["recording_start_screen_candidate"] = False
+    runtime_state["recording_start_screen_stop_suppressed"] = False
+    runtime_state["recording_start_screen_stop_suppression_reason"] = None
+    runtime_state["recording_start_screen_suppression_log_count"] = 0
     print(f"Auto recording start trigger: playable_snake snake_id={snake_id}")
     print(f"Auto session recording started: {session['path']} snake_id={snake_id}")
     return True

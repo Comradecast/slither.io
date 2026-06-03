@@ -4,6 +4,7 @@ from pathlib import Path
 from sandbox.extension_bridge.bot_bridge import (
     _build_compact_record,
     activate_runtime_client,
+    append_recording_record,
     apply_runtime_behavior_mode,
     auto_recording_stop_reason,
     browser_liveness_diagnostics,
@@ -50,6 +51,10 @@ def _runtime_state(tmp_path: Path) -> dict[str, object]:
         "recording_last_liveness_seen_frame": None,
         "recording_last_session_event_type": None,
         "recording_liveness_warning_count": 0,
+        "recording_start_screen_candidate": False,
+        "recording_start_screen_stop_suppressed": False,
+        "recording_start_screen_stop_suppression_reason": None,
+        "recording_start_screen_suppression_log_count": 0,
         "stats": {"messages_received": 0, "records_written": 0},
         "behavior_mode": "normal",
         "active_client_id": None,
@@ -676,10 +681,16 @@ def test_geometry_risk_telemetry_alone_does_not_stop_auto_recording(tmp_path):
 def test_start_screen_session_event_finalizes_auto_recording(tmp_path):
     state = _runtime_state(tmp_path)
     start_auto_recording_if_needed(state, _playable_frame("auto-1"))
-    frame = _playable_frame("auto-1")
-    frame["session_event_type"] = "start_screen"
-    frame["start_screen_visible"] = True
-    frame["login_visible"] = True
+    frame = {
+        "client_runtime": {"recording_protocol_version": 2},
+        "my_snake": None,
+        "snakes": [],
+        "foods": [],
+        "session_event_type": "start_screen",
+        "start_screen_visible": True,
+        "login_visible": True,
+        "my_snake_present": False,
+    }
 
     result = finalize_auto_recording_if_needed(state, frame)
 
@@ -689,6 +700,113 @@ def test_start_screen_session_event_finalizes_auto_recording(tmp_path):
     assert record["browser_session_event_type"] == "start_screen"
     assert record["browser_start_screen_visible"] is True
     assert record["browser_login_visible"] is True
+
+
+def test_start_screen_visible_finalizes_when_my_snake_present_false(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    frame = {
+        "client_runtime": {"recording_protocol_version": 2},
+        "my_snake": {"id": "auto-1", "dead": False, "alive": True, "playing": True},
+        "snakes": [],
+        "foods": [],
+        "start_screen_visible": True,
+        "my_snake_present": False,
+    }
+
+    result = finalize_auto_recording_if_needed(state, frame)
+
+    assert result is not None
+    assert result["reason"] == "start_screen"
+
+
+def test_start_screen_does_not_finalize_when_playable_snake_present(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    frame = _playable_frame("auto-1")
+    frame["session_event_type"] = "start_screen"
+    frame["start_screen_visible"] = True
+    frame["login_visible"] = True
+
+    result = finalize_auto_recording_if_needed(state, frame)
+
+    assert result is None
+    assert state["recording_session"] is not None
+    assert state["recording_enabled"] is True
+    assert state["recording_start_screen_candidate"] is True
+    assert state["recording_start_screen_stop_suppressed"] is True
+    assert state["recording_start_screen_stop_suppression_reason"] == "playable_snake_present"
+
+
+def test_start_screen_suppression_diagnostics_are_returned_and_recorded(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    frame = _playable_frame("auto-1")
+    frame["session_event_type"] = "start_screen"
+    frame["start_screen_visible"] = True
+
+    assert finalize_auto_recording_if_needed(state, frame) is None
+    response = recording_response_fields(state)
+    assert response["recording_start_screen_candidate"] is True
+    assert response["recording_start_screen_stop_suppressed"] is True
+    assert response["recording_start_screen_stop_suppression_reason"] == "playable_snake_present"
+
+    append_recording_record(state, raw_data=frame, decision=None, action=None)
+    record = json.loads(Path(state["recording_session"]["path"]).read_text(encoding="utf-8").strip())
+    assert record["recording_start_screen_candidate"] is True
+    assert record["recording_start_screen_stop_suppressed"] is True
+    assert record["recording_start_screen_stop_suppression_reason"] == "playable_snake_present"
+
+
+def test_start_screen_finalizes_when_playing_false(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    frame = _playable_frame("auto-1")
+    frame["session_event_type"] = "start_screen"
+    frame["start_screen_visible"] = True
+    frame["playing"] = False
+
+    result = finalize_auto_recording_if_needed(state, frame)
+
+    assert result is not None
+    assert result["reason"] == "start_screen"
+
+
+def test_start_screen_finalizes_when_dead_mtm_active(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    frame = _playable_frame("auto-1")
+    frame["session_event_type"] = "start_screen"
+    frame["start_screen_visible"] = True
+    frame["game_dead_mtm_active"] = True
+
+    result = finalize_auto_recording_if_needed(state, frame)
+
+    assert result is not None
+    assert result["reason"] == "start_screen"
+
+
+def test_repeated_playable_start_screen_frames_keep_single_auto_recording_open(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    first_session = state["recording_session"]
+    frame = _playable_frame("auto-1")
+    frame["session_event_type"] = "start_screen"
+    frame["start_screen_visible"] = True
+
+    results = [finalize_auto_recording_if_needed(state, frame) for _ in range(5)]
+    started_again = start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+
+    assert results == [None, None, None, None, None]
+    assert started_again is False
+    assert state["recording_session"] is first_session
+    assert state["recording_enabled"] is True
+
+
+def test_bridge_source_contains_start_screen_suppression_log_string():
+    source = _source()
+
+    assert "Auto recording start-screen stop suppressed" in source
 
 
 def test_repeated_recording_false_packets_do_not_finalize_repeatedly(tmp_path):
