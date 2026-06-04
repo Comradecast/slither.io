@@ -191,6 +191,7 @@ class BotController:
             "recent_missing_threat_count": perception_state.recent_missing_threat_count,
             "reacquired_threat_count": perception_state.reacquired_threat_count,
         }
+        self.last_decision.update(perception_state.diagnostics)
         self.last_decision.update(gate_telemetry)
         self.last_decision.update(scorer_telemetry)
         self.last_decision.update(geometry_telemetry)
@@ -306,6 +307,7 @@ class BotController:
             "shadow_target_boosting": legacy_telemetry.get("shadow_target_boosting"),
             "shadow_requested_boost": legacy_telemetry.get("shadow_requested_boost"),
         }
+        self.last_decision.update(perception_state.diagnostics)
         self.last_decision.update(legacy_telemetry)
         self.last_decision.update(foundation_telemetry)
 

@@ -68,6 +68,18 @@ def test_runtime_messages_include_recording_protocol_version():
 
     assert "ZEUS_RUNTIME_VERSION" in source
     assert "ZEUS_RECORDING_PROTOCOL_VERSION = 2" in source
+
+
+def test_runtime_emits_raw_snake_visibility_diagnostics():
+    source = _source()
+
+    assert "function rawSnakeVisibilityDiagnostics()" in source
+    assert "browser_raw_enemy_snake_count" in source
+    assert "browser_raw_enemy_trail_point_count" in source
+    assert "browser_nearest_raw_enemy_head_distance" in source
+    assert "browser_nearest_raw_enemy_body_distance" in source
+    assert "browser_nearest_raw_enemy_body_distance_source" in source
+    assert "rawSnakeVisibilityDiagnostics()" in source
     assert "client_runtime: clientRuntimeMetadata()" in source
     assert "recording_protocol_version: ZEUS_RECORDING_PROTOCOL_VERSION" in source
     assert "control_event_id" in source
@@ -137,11 +149,11 @@ def test_runtime_packets_include_explicit_session_facts():
     source = _source()
 
     assert "Object.assign({\n                client_runtime: clientRuntimeMetadata()" in source
-    assert "}, browserSessionFacts(null), browserRenderFacts());" in source
+    assert "}, browserSessionFacts(null), browserRenderFacts(), rawSnakeVisibilityDiagnostics());" in source
     assert "Object.assign({\n                    client_runtime: clientRuntimeMetadata()" in source
     assert "}, deathFacts)))" in source
     assert "let state = Object.assign({" in source
-    assert "}, browserSessionFacts(null), browserRenderFacts());" in source
+    assert "}, browserSessionFacts(null), browserRenderFacts(), rawSnakeVisibilityDiagnostics());" in source
 
 
 def test_runtime_source_extracts_render_speed_turn_and_view_diagnostics():

@@ -119,6 +119,115 @@
         };
     }
 
+    function rawSnakeVisibilityDiagnostics() {
+        const player = window.slither || null;
+        const playerX = player ? finiteNumberOrNull(player.xx) : null;
+        const playerY = player ? finiteNumberOrNull(player.yy) : null;
+        const playerRender = snakeRenderDiagnostics(player);
+        const playerRenderX = finiteNumberOrNull(playerRender.render_x);
+        const playerRenderY = finiteNumberOrNull(playerRender.render_y);
+        const rawSnakes = Array.isArray(window.slithers) ? window.slithers.filter(s => !!s) : [];
+        let rawEnemySnakeCount = 0;
+        let rawSnakeWithTrailCount = 0;
+        let rawEnemyTrailPointCount = 0;
+        let rawEnemyHeadCount = 0;
+        let rawEnemyWithRenderPositionCount = 0;
+        let rawEnemyWithScaleCount = 0;
+        let rawEnemyWithSpeedCount = 0;
+        let nearestHeadDistance = null;
+        let nearestHeadRenderDistance = null;
+        let nearestHeadId = null;
+        let nearestBodyDistance = null;
+        let nearestBodyRenderDistance = null;
+        let nearestBodyId = null;
+        let nearestBodyPointCount = null;
+        let nearestBodyDistanceSource = null;
+
+        for (let i = 0; i < rawSnakes.length; i++) {
+            const s = rawSnakes[i];
+            const isEnemy = s !== player;
+            const trail = Array.isArray(s.pts) ? s.pts : [];
+            if (trail.length > 0) rawSnakeWithTrailCount += 1;
+            if (!isEnemy) continue;
+            rawEnemySnakeCount += 1;
+            rawEnemyTrailPointCount += trail.length;
+
+            const headX = finiteNumberOrNull(s.xx);
+            const headY = finiteNumberOrNull(s.yy);
+            if (headX !== null && headY !== null) {
+                rawEnemyHeadCount += 1;
+                if (playerX !== null && playerY !== null) {
+                    const dist = Math.hypot(headX - playerX, headY - playerY);
+                    if (nearestHeadDistance === null || dist < nearestHeadDistance) {
+                        nearestHeadDistance = dist;
+                        nearestHeadId = s.id !== undefined ? s.id : null;
+                    }
+                }
+            }
+
+            const render = snakeRenderDiagnostics(s);
+            const renderX = finiteNumberOrNull(render.render_x);
+            const renderY = finiteNumberOrNull(render.render_y);
+            if (renderX !== null && renderY !== null) {
+                rawEnemyWithRenderPositionCount += 1;
+                if (playerRenderX !== null && playerRenderY !== null) {
+                    const dist = Math.hypot(renderX - playerRenderX, renderY - playerRenderY);
+                    if (nearestHeadRenderDistance === null || dist < nearestHeadRenderDistance) {
+                        nearestHeadRenderDistance = dist;
+                    }
+                }
+            }
+            if (finiteNumberOrNull(s.sc) !== null) rawEnemyWithScaleCount += 1;
+            if (finiteNumberOrNull(s.sp) !== null) rawEnemyWithSpeedCount += 1;
+
+            for (let j = 0; j < trail.length; j++) {
+                const p = trail[j];
+                const bodyX = finiteNumberOrNull(p.xx);
+                const bodyY = finiteNumberOrNull(p.yy);
+                if (bodyX !== null && bodyY !== null && playerX !== null && playerY !== null) {
+                    const dist = Math.hypot(bodyX - playerX, bodyY - playerY);
+                    if (nearestBodyDistance === null || dist < nearestBodyDistance) {
+                        nearestBodyDistance = dist;
+                        nearestBodyId = s.id !== undefined ? s.id : null;
+                        nearestBodyPointCount = trail.length;
+                        nearestBodyDistanceSource = 'logic_trail';
+                    }
+                }
+                const bodyFx = finiteNumberOrNull(p.fx);
+                const bodyFy = finiteNumberOrNull(p.fy);
+                if (
+                    bodyX !== null && bodyY !== null &&
+                    bodyFx !== null && bodyFy !== null &&
+                    playerRenderX !== null && playerRenderY !== null
+                ) {
+                    const dist = Math.hypot((bodyX + bodyFx) - playerRenderX, (bodyY + bodyFy) - playerRenderY);
+                    if (nearestBodyRenderDistance === null || dist < nearestBodyRenderDistance) {
+                        nearestBodyRenderDistance = dist;
+                    }
+                }
+            }
+        }
+
+        return {
+            browser_raw_snake_count: rawSnakes.length,
+            browser_raw_enemy_snake_count: rawEnemySnakeCount,
+            browser_raw_snake_with_trail_count: rawSnakeWithTrailCount,
+            browser_raw_enemy_trail_point_count: rawEnemyTrailPointCount,
+            browser_raw_enemy_head_count: rawEnemyHeadCount,
+            browser_raw_enemy_with_render_position_count: rawEnemyWithRenderPositionCount,
+            browser_raw_enemy_with_scale_count: rawEnemyWithScaleCount,
+            browser_raw_enemy_with_speed_count: rawEnemyWithSpeedCount,
+            browser_nearest_raw_enemy_head_distance: nearestHeadDistance,
+            browser_nearest_raw_enemy_body_distance: nearestBodyDistance,
+            browser_nearest_raw_enemy_id: nearestHeadId,
+            browser_nearest_raw_enemy_body_id: nearestBodyId,
+            browser_nearest_raw_enemy_body_point_count: nearestBodyPointCount,
+            browser_nearest_raw_enemy_body_distance_source: nearestBodyDistanceSource,
+            browser_nearest_raw_enemy_head_render_distance: nearestHeadRenderDistance,
+            browser_nearest_raw_enemy_body_render_distance: nearestBodyRenderDistance,
+        };
+    }
+
     function browserRenderFacts() {
         const gsc = finiteNumberOrNull(window.true_gsc || window.gsc);
         const viewX = finiteNumberOrNull(window.view_xx);
@@ -1011,7 +1120,7 @@
             foods: [],
             map_radius: window.grd || 40000,
             control: controlPayload()
-        }, browserSessionFacts(null), browserRenderFacts());
+        }, browserSessionFacts(null), browserRenderFacts(), rawSnakeVisibilityDiagnostics());
 
         if (window.slithers) {
             for (let i=0; i<window.slithers.length; i++) {

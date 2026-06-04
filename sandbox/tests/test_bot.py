@@ -175,6 +175,25 @@ def test_perception_detects_enemy_threats_not_own_body():
     assert state.nearest_threat.source_id == 2
     assert state.nearest_threat.distance == 50
 
+
+def test_perception_diagnostics_include_nearest_enemy_head_and_body():
+    my_snake = Snake(1, 0, 0, 0)
+    enemy_snake = Snake(2, 120, 0, 0)
+    enemy_snake.segments = [Vector2(120, 0), Vector2(40, 0)]
+
+    p = Perception(vision_radius=200)
+    state = p.build(my_snake, [my_snake, enemy_snake], [])
+
+    assert state.diagnostics["perception_raw_enemy_count"] == 1
+    assert state.diagnostics["perception_processed_enemy_count"] == 1
+    assert state.diagnostics["perception_enemy_with_body_count"] == 1
+    assert state.diagnostics["perception_body_segment_count"] >= 1
+    assert state.diagnostics["perception_nearest_enemy_head_distance"] == 120
+    assert state.diagnostics["perception_nearest_enemy_body_distance"] == 40
+    assert state.diagnostics["perception_nearest_enemy_head_snake_id"] == 2
+    assert state.diagnostics["perception_nearest_enemy_body_snake_id"] == 2
+
+
 def test_perception_forward_threats_score_higher():
     # My snake faces right (0 radians)
     my_snake = Snake(1, 0, 0, 0)

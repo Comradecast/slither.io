@@ -312,6 +312,30 @@ safetygate_fallback_quality
 active_threat_count
 visible_food_count
 visible_snake_count
+raw_snake_count
+raw_enemy_snake_count
+browser_raw_snake_count
+browser_raw_enemy_snake_count
+browser_raw_enemy_trail_point_count
+browser_nearest_raw_enemy_head_distance
+browser_nearest_raw_enemy_body_distance
+browser_nearest_raw_enemy_id
+browser_nearest_raw_enemy_body_id
+raw_to_visible_snake_drop_count
+visible_to_perception_snake_drop_count
+perception_to_threat_drop_count
+raw_to_threat_drop_count
+perception_nearest_enemy_head_distance
+perception_nearest_enemy_body_distance
+perception_nearest_enemy_body_snake_id
+perception_nearest_enemy_head_snake_id
+death_mismatch_detected
+death_mismatch_reason
+death_mismatch_previous_model_pressure
+death_mismatch_previous_active_threat_count
+death_mismatch_previous_raw_enemy_count
+death_mismatch_previous_nearest_raw_enemy_distance
+death_mismatch_previous_nearest_perceived_enemy_distance
 closing_threat_count
 persistent_threat_count
 recent_missing_threat_count
@@ -446,6 +470,17 @@ separate normal, expanded, and open-arc usefulness in compact recordings.
 best normal baseline even when its absolute near-term delta is still negative.
 Open-arc and expanded promotion telemetry records pressure-only promotions and
 rejection reasons. Boost behavior is unchanged.
+
+Death-adjacent visibility diagnostics are diagnostic-only. Runtime packets
+record raw browser snake/body counts and nearest raw enemy head/body distances;
+the bridge records raw-to-visible, visible-to-perception, and
+perception-to-threat drop counts; perception records nearest processed enemy
+head/body distances. When a death/session-end record follows a previous active
+frame that reported safe pressure and zero active threats, the compact record
+adds `death_mismatch_*` fields and a small `death_previous_*` snapshot. These
+fields distinguish missing runtime objects, bridge/perception drops, and raw
+objects present but not classified as active threats. They do not change
+controller scoring, boost, heading selection, or recording lifecycle.
 
 Compact `geometry_foundation_top_candidates` records are capped and include:
 

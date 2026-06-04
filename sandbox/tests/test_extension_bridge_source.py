@@ -55,6 +55,7 @@ def _runtime_state(tmp_path: Path) -> dict[str, object]:
         "recording_start_screen_stop_suppressed": False,
         "recording_start_screen_stop_suppression_reason": None,
         "recording_start_screen_suppression_log_count": 0,
+        "recording_previous_active_compact": None,
         "stats": {"messages_received": 0, "records_written": 0},
         "behavior_mode": "normal",
         "active_client_id": None,
@@ -643,6 +644,194 @@ def test_compact_record_missing_render_diagnostics_stays_null():
     assert record["browser_enemy_turn_physics_available_count"] == 0
     assert record["browser_enemy_speed_band_available_count"] == 0
     assert record["browser_enemy_render_heading_available_count"] == 0
+
+
+def test_compact_record_preserves_raw_enemy_visibility_diagnostics():
+    record = _build_compact_record(
+        source="test",
+        raw_data={
+            "my_snake": {"id": "me", "x": 100, "y": 100, "mass": 10},
+            "snakes": [{"id": "enemy"}],
+            "foods": [],
+            "browser_raw_enemy_snake_count": 2,
+            "browser_raw_enemy_trail_point_count": 7,
+            "browser_nearest_raw_enemy_head_distance": 42.0,
+            "browser_nearest_raw_enemy_body_distance": 18.0,
+            "browser_nearest_raw_enemy_id": "enemy-head",
+            "browser_nearest_raw_enemy_body_id": "enemy-body",
+        },
+        decision={"visible_snake_count": 1, "active_threat_count": 0},
+        action=None,
+    )
+
+    assert record["browser_raw_enemy_snake_count"] == 2
+    assert record["browser_raw_enemy_trail_point_count"] == 7
+    assert record["browser_nearest_raw_enemy_head_distance"] == 42.0
+    assert record["browser_nearest_raw_enemy_body_distance"] == 18.0
+    assert record["browser_nearest_raw_enemy_id"] == "enemy-head"
+    assert record["browser_nearest_raw_enemy_body_id"] == "enemy-body"
+
+
+def test_compact_record_missing_raw_visibility_diagnostics_stays_null():
+    record = _build_compact_record(
+        source="test",
+        raw_data={"my_snake": {"id": "me"}, "snakes": [], "foods": []},
+        decision=None,
+        action=None,
+    )
+
+    assert record["browser_raw_enemy_snake_count"] is None
+    assert record["browser_nearest_raw_enemy_head_distance"] is None
+    assert record["browser_nearest_raw_enemy_body_distance"] is None
+
+
+def test_compact_record_computes_raw_to_threat_drop_counts():
+    record = _build_compact_record(
+        source="test",
+        raw_data={
+            "my_snake": {"id": "me"},
+            "snakes": [{}, {}, {}],
+            "foods": [],
+            "browser_raw_enemy_snake_count": 3,
+        },
+        decision={
+            "visible_snake_count": 2,
+            "perception_processed_enemy_count": 1,
+            "active_threat_count": 0,
+        },
+        action=None,
+    )
+
+    assert record["raw_enemy_snake_count"] == 3
+    assert record["perception_enemy_snake_count"] == 1
+    assert record["raw_to_visible_snake_drop_count"] == 1
+    assert record["visible_to_perception_snake_drop_count"] == 1
+    assert record["perception_to_threat_drop_count"] == 1
+    assert record["raw_to_threat_drop_count"] == 3
+
+
+def test_death_mismatch_is_detected_from_previous_safe_active_frame(tmp_path):
+    recording_path = tmp_path / "recording.jsonl"
+    state = _runtime_state(tmp_path)
+    state["recording_session"] = {
+        "path": recording_path,
+        "started_at": "now",
+        "source": "bot_control",
+        "recording_source": "auto",
+        "mode": "compact",
+        "frames_written": 0,
+    }
+
+    append_recording_record(
+        state,
+        raw_data={
+            "my_snake": {"id": "me", "x": 100, "y": 100, "mass": 10},
+            "snakes": [],
+            "foods": [],
+            "browser_raw_enemy_snake_count": 0,
+        },
+        decision={
+            "geometry_foundation_clearance_pressure_level": "safe",
+            "active_threat_count": 0,
+            "visible_snake_count": 0,
+        },
+        action=None,
+    )
+    append_recording_record(
+        state,
+        raw_data={"my_snake": None, "snakes": [], "foods": [], "session_event_type": "death"},
+        decision=None,
+        action=None,
+        event={"type": "death", "reason": "death_event"},
+    )
+
+    records = [json.loads(line) for line in recording_path.read_text(encoding="utf-8").splitlines()]
+    final_record = records[-1]
+    assert final_record["death_mismatch_detected"] is True
+    assert final_record["death_mismatch_reason"] == "raw_snakes_missing_before_death"
+    assert final_record["death_mismatch_previous_model_pressure"] == "safe"
+    assert final_record["death_mismatch_previous_active_threat_count"] == 0
+
+
+def test_death_mismatch_distinguishes_raw_present_perception_empty(tmp_path):
+    recording_path = tmp_path / "recording.jsonl"
+    state = _runtime_state(tmp_path)
+    state["recording_session"] = {
+        "path": recording_path,
+        "started_at": "now",
+        "source": "bot_control",
+        "recording_source": "auto",
+        "mode": "compact",
+        "frames_written": 0,
+    }
+
+    append_recording_record(
+        state,
+        raw_data={
+            "my_snake": {"id": "me", "x": 100, "y": 100, "mass": 10},
+            "snakes": [{"id": "enemy"}],
+            "foods": [],
+            "browser_raw_enemy_snake_count": 1,
+        },
+        decision={
+            "geometry_foundation_clearance_pressure_level": "safe",
+            "active_threat_count": 0,
+            "visible_snake_count": 0,
+        },
+        action=None,
+    )
+    append_recording_record(
+        state,
+        raw_data={"my_snake": None, "snakes": [], "foods": [], "session_event_type": "death"},
+        decision=None,
+        action=None,
+        event={"type": "death", "reason": "death_event"},
+    )
+
+    final_record = [
+        json.loads(line)
+        for line in recording_path.read_text(encoding="utf-8").splitlines()
+    ][-1]
+    assert final_record["death_mismatch_detected"] is True
+    assert final_record["death_mismatch_reason"] == "raw_snakes_present_perception_empty"
+
+
+def test_known_pressure_death_is_not_a_mismatch(tmp_path):
+    recording_path = tmp_path / "recording.jsonl"
+    state = _runtime_state(tmp_path)
+    state["recording_session"] = {
+        "path": recording_path,
+        "started_at": "now",
+        "source": "bot_control",
+        "recording_source": "auto",
+        "mode": "compact",
+        "frames_written": 0,
+    }
+
+    append_recording_record(
+        state,
+        raw_data={"my_snake": {"id": "me"}, "snakes": [{}], "foods": []},
+        decision={
+            "geometry_foundation_clearance_pressure_level": "danger",
+            "active_threat_count": 1,
+            "visible_snake_count": 1,
+        },
+        action=None,
+    )
+    append_recording_record(
+        state,
+        raw_data={"my_snake": None, "snakes": [], "foods": [], "session_event_type": "death"},
+        decision=None,
+        action=None,
+        event={"type": "death", "reason": "death_event"},
+    )
+
+    final_record = [
+        json.loads(line)
+        for line in recording_path.read_text(encoding="utf-8").splitlines()
+    ][-1]
+    assert final_record["death_mismatch_detected"] is False
+    assert final_record["death_mismatch_reason"] == "not_a_mismatch"
 
 
 def test_repeated_stale_normal_bot_frames_do_not_stop_auto_recording(tmp_path):

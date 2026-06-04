@@ -94,6 +94,7 @@ def create_runtime_state() -> dict[str, object]:
         "recording_start_screen_stop_suppressed": False,
         "recording_start_screen_stop_suppression_reason": None,
         "recording_start_screen_suppression_log_count": 0,
+        "recording_previous_active_compact": None,
         "behavior_mode": "normal",
         "active_client_id": None,
         "next_client_id": 0,
@@ -371,6 +372,7 @@ def start_recording_session(
     runtime_state["recording_session"] = session
     runtime_state["last_recording_result"] = None
     runtime_state["recording_snake_id"] = None
+    runtime_state["recording_previous_active_compact"] = None
     recording_path.touch(exist_ok=True)
     if recording_source != "auto":
         print(f"Started session recording: {recording_path}")
@@ -562,6 +564,167 @@ def _finite_or_none_from_mapping(value: object, key: str) -> float | None:
     if not isinstance(value, dict):
         return None
     return finite_number_or_none(value.get(key))
+
+
+def browser_raw_visibility_diagnostics(data: dict[str, object]) -> dict[str, object]:
+    keys = (
+        "browser_raw_snake_count",
+        "browser_raw_enemy_snake_count",
+        "browser_raw_snake_with_trail_count",
+        "browser_raw_enemy_trail_point_count",
+        "browser_raw_enemy_head_count",
+        "browser_raw_enemy_with_render_position_count",
+        "browser_raw_enemy_with_scale_count",
+        "browser_raw_enemy_with_speed_count",
+        "browser_nearest_raw_enemy_head_distance",
+        "browser_nearest_raw_enemy_body_distance",
+        "browser_nearest_raw_enemy_id",
+        "browser_nearest_raw_enemy_body_id",
+        "browser_nearest_raw_enemy_body_point_count",
+        "browser_nearest_raw_enemy_body_distance_source",
+        "browser_nearest_raw_enemy_head_render_distance",
+        "browser_nearest_raw_enemy_body_render_distance",
+    )
+    return {key: data.get(key) for key in keys}
+
+
+def compact_drop_diagnostics(
+    *,
+    raw_data: dict[str, object],
+    decision: dict[str, object] | None,
+    snakes: list[object],
+) -> dict[str, object]:
+    decision_dict = decision if isinstance(decision, dict) else {}
+    raw_enemy_count = _first_not_none(
+        finite_number_or_none(raw_data.get("browser_raw_enemy_snake_count")),
+        len(snakes),
+    )
+    visible_count = finite_number_or_none(decision_dict.get("visible_snake_count"))
+    perception_count = _first_not_none(
+        finite_number_or_none(decision_dict.get("perception_processed_enemy_count")),
+        visible_count,
+    )
+    active_count = finite_number_or_none(decision_dict.get("active_threat_count"))
+    return {
+        "raw_enemy_snake_count": raw_enemy_count,
+        "perception_enemy_snake_count": perception_count,
+        "raw_to_visible_snake_drop_count": (
+            max(0, int(raw_enemy_count) - int(visible_count))
+            if raw_enemy_count is not None and visible_count is not None
+            else None
+        ),
+        "visible_to_perception_snake_drop_count": (
+            max(0, int(visible_count) - int(perception_count))
+            if visible_count is not None and perception_count is not None
+            else None
+        ),
+        "perception_to_threat_drop_count": (
+            max(0, int(perception_count) - int(active_count))
+            if perception_count is not None and active_count is not None
+            else None
+        ),
+        "raw_to_threat_drop_count": (
+            max(0, int(raw_enemy_count) - int(active_count))
+            if raw_enemy_count is not None and active_count is not None
+            else None
+        ),
+        "raw_snake_drop_missing_id_count": decision_dict.get("raw_snake_drop_missing_id_count"),
+        "raw_snake_drop_self_count": decision_dict.get("raw_snake_drop_self_count"),
+        "raw_snake_drop_dead_count": decision_dict.get("raw_snake_drop_dead_count"),
+        "raw_snake_drop_missing_position_count": decision_dict.get("raw_snake_drop_missing_position_count"),
+        "raw_snake_drop_missing_trail_count": decision_dict.get("raw_snake_drop_missing_trail_count"),
+        "raw_snake_drop_out_of_range_count": decision_dict.get("raw_snake_drop_out_of_range_count"),
+        "raw_snake_drop_small_far_body_count": decision_dict.get("raw_snake_drop_small_far_body_count"),
+        "raw_snake_drop_unknown_reason_count": (
+            max(0, int(raw_enemy_count) - int(perception_count))
+            if raw_enemy_count is not None and perception_count is not None
+            else None
+        ),
+    }
+
+
+def death_mismatch_diagnostics(previous: object, event: object) -> dict[str, object]:
+    base = {
+        "death_mismatch_detected": False,
+        "death_mismatch_reason": "not_a_mismatch",
+        "death_mismatch_browser_death_signal": None,
+        "death_mismatch_previous_model_pressure": None,
+        "death_mismatch_previous_active_threat_count": None,
+        "death_mismatch_previous_raw_enemy_count": None,
+        "death_mismatch_previous_nearest_raw_enemy_distance": None,
+        "death_mismatch_previous_nearest_perceived_enemy_distance": None,
+    }
+    if not isinstance(event, dict) or event.get("type") not in {"death", "death_inferred", "session_end"}:
+        return base
+    if not isinstance(previous, dict):
+        base.update({
+            "death_mismatch_detected": True,
+            "death_mismatch_reason": "raw_snakes_missing_before_death",
+            "death_mismatch_browser_death_signal": event.get("type"),
+        })
+        return base
+
+    pressure = (
+        previous.get("geometry_foundation_clearance_pressure_level")
+        or previous.get("geometry_foundation_pressure_level")
+        or previous.get("pressure")
+    )
+    active_threat_count = previous.get("active_threat_count")
+    raw_enemy_count = _first_not_none(
+        previous.get("browser_raw_enemy_snake_count"),
+        previous.get("raw_enemy_snake_count"),
+    )
+    nearest_raw_body = previous.get("browser_nearest_raw_enemy_body_distance")
+    nearest_raw_head = previous.get("browser_nearest_raw_enemy_head_distance")
+    nearest_raw = _first_not_none(nearest_raw_body, nearest_raw_head)
+    nearest_perceived = _first_not_none(
+        previous.get("perception_nearest_enemy_body_distance"),
+        previous.get("perception_nearest_enemy_head_distance"),
+    )
+    base.update({
+        "death_mismatch_browser_death_signal": event.get("type"),
+        "death_mismatch_previous_model_pressure": pressure,
+        "death_mismatch_previous_active_threat_count": active_threat_count,
+        "death_mismatch_previous_raw_enemy_count": raw_enemy_count,
+        "death_mismatch_previous_nearest_raw_enemy_distance": nearest_raw,
+        "death_mismatch_previous_nearest_perceived_enemy_distance": nearest_perceived,
+    })
+    if pressure != "safe" or active_threat_count not in {0, 0.0}:
+        return base
+    if raw_enemy_count in {None, 0, 0.0}:
+        reason = "raw_snakes_missing_before_death"
+    elif nearest_raw_body is not None and nearest_perceived is None:
+        reason = "nearest_raw_body_close_but_filtered"
+    elif nearest_raw_head is not None and nearest_perceived is None:
+        reason = "nearest_raw_head_close_but_filtered"
+    else:
+        reason = "raw_snakes_present_perception_empty"
+    base["death_mismatch_detected"] = True
+    base["death_mismatch_reason"] = reason
+    return base
+
+
+def previous_death_snapshot(previous: object) -> dict[str, object]:
+    if not isinstance(previous, dict):
+        previous = {}
+    return {
+        "death_previous_frame_timestamp": previous.get("timestamp"),
+        "death_previous_snake_id": previous.get("snake_id"),
+        "death_previous_mass": previous.get("mass"),
+        "death_previous_x": previous.get("x"),
+        "death_previous_y": previous.get("y"),
+        "death_previous_pressure_level": previous.get("geometry_foundation_pressure_level"),
+        "death_previous_effective_total_clearance": previous.get("geometry_foundation_effective_total_clearance"),
+        "death_previous_active_threat_count": previous.get("active_threat_count"),
+        "death_previous_visible_snake_count": previous.get("visible_snake_count"),
+        "death_previous_raw_snake_count": previous.get("raw_snake_count"),
+        "death_previous_browser_raw_enemy_snake_count": previous.get("browser_raw_enemy_snake_count"),
+        "death_previous_nearest_raw_enemy_head_distance": previous.get("browser_nearest_raw_enemy_head_distance"),
+        "death_previous_nearest_raw_enemy_body_distance": previous.get("browser_nearest_raw_enemy_body_distance"),
+        "death_previous_nearest_perceived_enemy_head_distance": previous.get("perception_nearest_enemy_head_distance"),
+        "death_previous_nearest_perceived_enemy_body_distance": previous.get("perception_nearest_enemy_body_distance"),
+        "death_previous_raw_to_perception_snake_drop_count": previous.get("visible_to_perception_snake_drop_count"),
+    }
 
 
 def _avg(values: list[float]) -> float | None:
@@ -864,6 +1027,18 @@ def _build_compact_record(
         "immediate_threat_count": decision.get("immediate_threat_count") if isinstance(decision, dict) else None,
         "medium_threat_count": decision.get("medium_threat_count") if isinstance(decision, dict) else None,
         "far_threat_count": decision.get("far_threat_count") if isinstance(decision, dict) else None,
+        "perception_raw_enemy_count": decision.get("perception_raw_enemy_count") if isinstance(decision, dict) else None,
+        "perception_processed_enemy_count": decision.get("perception_processed_enemy_count") if isinstance(decision, dict) else None,
+        "perception_enemy_with_body_count": decision.get("perception_enemy_with_body_count") if isinstance(decision, dict) else None,
+        "perception_body_segment_count": decision.get("perception_body_segment_count") if isinstance(decision, dict) else None,
+        "perception_threat_candidate_count": decision.get("perception_threat_candidate_count") if isinstance(decision, dict) else None,
+        "perception_active_threat_count": decision.get("perception_active_threat_count") if isinstance(decision, dict) else None,
+        "perception_filtered_enemy_count": decision.get("perception_filtered_enemy_count") if isinstance(decision, dict) else None,
+        "perception_filtered_body_segment_count": decision.get("perception_filtered_body_segment_count") if isinstance(decision, dict) else None,
+        "perception_nearest_enemy_head_distance": decision.get("perception_nearest_enemy_head_distance") if isinstance(decision, dict) else None,
+        "perception_nearest_enemy_body_distance": decision.get("perception_nearest_enemy_body_distance") if isinstance(decision, dict) else None,
+        "perception_nearest_enemy_body_snake_id": decision.get("perception_nearest_enemy_body_snake_id") if isinstance(decision, dict) else None,
+        "perception_nearest_enemy_head_snake_id": decision.get("perception_nearest_enemy_head_snake_id") if isinstance(decision, dict) else None,
         "closing_threat_count": decision.get("closing_threat_count") if isinstance(decision, dict) else None,
         "nearest_body_clearance": decision.get("nearest_body_clearance") if isinstance(decision, dict) else None,
         "nearest_head_clearance": _first_not_none(
@@ -980,6 +1155,8 @@ def _build_compact_record(
         "raw_snake_count": len(snakes),
         "action": action,
     }
+    compact.update(browser_raw_visibility_diagnostics(raw_data))
+    compact.update(compact_drop_diagnostics(raw_data=raw_data, decision=decision, snakes=snakes))
     compact.update(browser_render_diagnostics(raw_data))
     compact.update(browser_enemy_render_diagnostics(snakes))
     if event is not None:
@@ -1017,6 +1194,11 @@ def append_recording_record(
             action=action,
             event=event,
         )
+        record.update(death_mismatch_diagnostics(None, None))
+        if event is not None:
+            previous = runtime_state.get("recording_previous_active_compact")
+            record.update(previous_death_snapshot(previous))
+            record.update(death_mismatch_diagnostics(previous, event))
         record.update(browser_liveness_diagnostics(raw_data))
         record.update({
             "recording_source": session.get("recording_source"),
@@ -1055,6 +1237,8 @@ def append_recording_record(
     with recording_path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record) + "\n")
     session["frames_written"] = int(session.get("frames_written", 0)) + 1
+    if event is None and decision is not None and isinstance(raw_data.get("my_snake"), dict):
+        runtime_state["recording_previous_active_compact"] = record
     return session
 
 
@@ -1084,6 +1268,7 @@ def finalize_recording_session(runtime_state: dict[str, object], *, reason: str)
     runtime_state["recording_start_screen_stop_suppressed"] = False
     runtime_state["recording_start_screen_stop_suppression_reason"] = None
     runtime_state["recording_start_screen_suppression_log_count"] = 0
+    runtime_state["recording_previous_active_compact"] = None
     if result.get("source") == "bot_control" and session.get("recording_source") == "auto":
         print(
             f"Auto session recording finished: {result['path']} "

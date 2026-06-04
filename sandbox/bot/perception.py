@@ -102,6 +102,7 @@ class PerceptionState:
     reacquired_threat_count: int = 0
     recent_missing_threat_count: int = 0
     closing_threat_count: int = 0
+    diagnostics: dict[str, object] = field(default_factory=dict)
 
 
 class Perception:
@@ -142,13 +143,32 @@ class Perception:
         threats = []
         obstacles = []
         observed_snakes: set[int] = set()
+        raw_enemy_count = 0
+        filtered_enemy_count = 0
+        enemy_with_body_count = 0
+        body_segment_count = 0
+        filtered_body_segment_count = 0
+        nearest_enemy_head_distance = None
+        nearest_enemy_head_snake_id = None
+        nearest_enemy_body_distance = None
+        nearest_enemy_body_snake_id = None
         
         for s in snakes:
-            if s.id == my_snake.id or not s.alive:
+            if s.id == my_snake.id:
+                continue
+            raw_enemy_count += 1
+            if not s.alive:
+                filtered_enemy_count += 1
                 continue
                 
             dist_to_head = my_snake.pos.distance_to(s.pos)
             enemy_radius = Config.get_radius(s.mass)
+            if nearest_enemy_head_distance is None or dist_to_head < nearest_enemy_head_distance:
+                nearest_enemy_head_distance = dist_to_head
+                nearest_enemy_head_snake_id = s.id
+            segments = getattr(s, "segments", [])
+            if segments:
+                enemy_with_body_count += 1
             if dist_to_head <= self.vision_radius:
                 snake_memory = self._update_track(
                     self._snake_memory,
@@ -221,13 +241,19 @@ class Perception:
                     reacquired=snake_memory.reacquired,
                 ))
                 
-            for i, segment in enumerate(s.segments):
+            for i, segment in enumerate(segments):
                 dist = my_snake.pos.distance_to(segment)
+                if nearest_enemy_body_distance is None or dist < nearest_enemy_body_distance:
+                    nearest_enemy_body_distance = dist
+                    nearest_enemy_body_snake_id = s.id
                 if dist > self.vision_radius:
+                    filtered_body_segment_count += 1
                     continue
                 sample_stride = max(1, int(dist / max(1.0, Config.get_radius(my_snake.mass) * 4.0)))
                 if i % sample_stride != 0:
+                    filtered_body_segment_count += 1
                     continue
+                body_segment_count += 1
                 obstacles.append(PerceivedObstacle(
                     pos=segment.copy(),
                     source_id=s.id,
@@ -266,6 +292,20 @@ class Perception:
             if snake.distance <= snake.kill_zone_radius * 3.0
         )
         encircled = self._is_encircled(my_snake.pos, obstacles, boundary_distance)
+        diagnostics = {
+            "perception_raw_enemy_count": raw_enemy_count,
+            "perception_processed_enemy_count": len(visible_snakes),
+            "perception_enemy_with_body_count": enemy_with_body_count,
+            "perception_body_segment_count": body_segment_count,
+            "perception_threat_candidate_count": len(threats),
+            "perception_active_threat_count": active_threat_count,
+            "perception_filtered_enemy_count": filtered_enemy_count + max(0, raw_enemy_count - filtered_enemy_count - len(visible_snakes)),
+            "perception_filtered_body_segment_count": filtered_body_segment_count,
+            "perception_nearest_enemy_head_distance": nearest_enemy_head_distance,
+            "perception_nearest_enemy_body_distance": nearest_enemy_body_distance,
+            "perception_nearest_enemy_body_snake_id": nearest_enemy_body_snake_id,
+            "perception_nearest_enemy_head_snake_id": nearest_enemy_head_snake_id,
+        }
 
         return PerceptionState(
             my_id=my_snake.id,
@@ -289,6 +329,7 @@ class Perception:
             reacquired_threat_count=reacquired_threat_count,
             recent_missing_threat_count=len(recent_missing_threats),
             closing_threat_count=closing_threat_count,
+            diagnostics=diagnostics,
         )
 
     def _is_encircled(

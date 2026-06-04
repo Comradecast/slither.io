@@ -397,6 +397,17 @@ geometry_vs_legacy_heading_delta
 geometry_vs_legacy_score_delta
 ```
 
+Death-adjacent perception diagnostics live beside the geometry telemetry but do
+not feed the controller. Runtime frames expose raw browser enemy counts, trail
+point counts, and nearest raw enemy head/body distances. The bridge preserves
+raw-to-visible, visible-to-perception, perception-to-threat, and raw-to-threat
+drop counts in compact JSONL. Perception adds nearest processed enemy head/body
+distances and processed/filter counts. On death/session-end records, the bridge
+copies a small previous-active-frame snapshot and classifies the mismatch when
+the browser reports death after the model reported safe pressure and zero active
+threats. This is for official live recording diagnosis only; heading scoring,
+pressure buckets, boost policy, and recording lifecycle are unchanged.
+
 Clearance pressure is classified as `safe`, `caution`, `danger`, or
 `collision`. Body thresholds are 60/30/0 units; head thresholds are 80/50/0
 units. `BotController` now computes observed movement heading when it has a
