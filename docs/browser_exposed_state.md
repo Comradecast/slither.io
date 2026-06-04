@@ -202,7 +202,7 @@ The current response from `bot_bridge.py` can include:
 | `recording_source` | Current or just-finished recording source: `auto`, `manual`, or `null`. |
 | `recording_started` | True on responses that started a recording. |
 | `recording_stopped` | True on responses that finalized a recording. |
-| `recording_stop_reason` | Finalization reason, such as `death_event`, `snake_id_changed`, or `start_screen_or_not_playing`. |
+| `recording_stop_reason` | Finalization reason, such as `death_event`, `snake_id_changed`, `start_screen`, or `start_screen_stale_playable_timeout`. |
 | `recording_snake_id` | Browser snake id for the active auto-recorded session. |
 | `observe_only` | True when bot control is disabled. |
 | `behavior_mode` | Echoed current behavior mode. |
@@ -265,6 +265,20 @@ and records `recording_start_screen_candidate`,
 `recording_start_screen_stop_suppression_reason = "playable_snake_present"`.
 This prevents repeated short false recordings while the page reports both a
 playable snake and visible start-screen DOM.
+
+That suppression is now bounded. If `start_screen_visible` or a
+`start_screen` session event continues to appear while the same playable snake
+is still present for more than 30 suppressed frames or more than 2.0 seconds,
+the bridge finalizes the active auto recording with
+`recording_stop_reason = "start_screen_stale_playable_timeout"` and appends a
+final `session_end` event with the same reason. Compact recordings and bridge
+responses expose `recording_start_screen_suppressed_frame_count`,
+`recording_start_screen_suppressed_elapsed`,
+`recording_start_screen_stale_timeout_active`, and
+`recording_start_screen_stale_timeout_reason`. This keeps 1-2 frame
+start-screen contradictions suppressed while preventing indefinite recording
+hangs after visual death when the page keeps reporting stale playable-snake
+state.
 
 Geometry danger telemetry does not itself stop recordings. Fields such as
 collision-imminent, no-safe-candidate, negative clearance, or collision pressure
@@ -344,6 +358,10 @@ death_mismatch_previous_active_threat_count
 death_mismatch_previous_raw_enemy_count
 death_mismatch_previous_nearest_raw_enemy_distance
 death_mismatch_previous_nearest_perceived_enemy_distance
+recording_start_screen_suppressed_frame_count
+recording_start_screen_suppressed_elapsed
+recording_start_screen_stale_timeout_active
+recording_start_screen_stale_timeout_reason
 closing_threat_count
 persistent_threat_count
 recent_missing_threat_count

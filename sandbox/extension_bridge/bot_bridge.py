@@ -18,6 +18,8 @@ logging.getLogger("websockets.server").setLevel(logging.CRITICAL)
 logging.getLogger("websockets.asyncio.server").setLevel(logging.CRITICAL)
 
 REQUIRED_RECORDING_PROTOCOL_VERSION = 2
+START_SCREEN_SUPPRESSION_MAX_FRAMES = 30
+START_SCREEN_SUPPRESSION_MAX_SECONDS = 2.0
 AUTO_RECORDING_EXTENSION_DISCONNECTED_LOG_PREFIX = (
     "Auto recording hard stop detected: reason=extension_disconnected"
 )
@@ -95,6 +97,12 @@ def create_runtime_state() -> dict[str, object]:
         "recording_start_screen_stop_suppressed": False,
         "recording_start_screen_stop_suppression_reason": None,
         "recording_start_screen_suppression_log_count": 0,
+        "recording_start_screen_suppressed_frame_count": 0,
+        "recording_start_screen_suppressed_first_timestamp": None,
+        "recording_start_screen_suppressed_last_timestamp": None,
+        "recording_start_screen_suppressed_elapsed": None,
+        "recording_start_screen_stale_timeout_active": False,
+        "recording_start_screen_stale_timeout_reason": None,
         "recording_previous_active_compact": None,
         "behavior_mode": "normal",
         "active_client_id": None,
@@ -374,6 +382,7 @@ def start_recording_session(
     runtime_state["last_recording_result"] = None
     runtime_state["recording_snake_id"] = None
     runtime_state["recording_previous_active_compact"] = None
+    reset_start_screen_suppression(runtime_state)
     recording_path.touch(exist_ok=True)
     if recording_source != "auto":
         print(f"Started session recording: {recording_path}")
@@ -1238,6 +1247,18 @@ def append_recording_record(
             "recording_start_screen_stop_suppression_reason": runtime_state.get(
                 "recording_start_screen_stop_suppression_reason"
             ),
+            "recording_start_screen_suppressed_frame_count": runtime_state.get(
+                "recording_start_screen_suppressed_frame_count"
+            ),
+            "recording_start_screen_suppressed_elapsed": runtime_state.get(
+                "recording_start_screen_suppressed_elapsed"
+            ),
+            "recording_start_screen_stale_timeout_active": runtime_state.get(
+                "recording_start_screen_stale_timeout_active"
+            ) is True,
+            "recording_start_screen_stale_timeout_reason": runtime_state.get(
+                "recording_start_screen_stale_timeout_reason"
+            ),
             "extension_connection_id": runtime_state.get("active_client_id"),
             "extension_protocol_version": client_recording_protocol_version(raw_data),
         })
@@ -1277,6 +1298,7 @@ def finalize_recording_session(runtime_state: dict[str, object], *, reason: str)
     runtime_state["recording_start_screen_stop_suppressed"] = False
     runtime_state["recording_start_screen_stop_suppression_reason"] = None
     runtime_state["recording_start_screen_suppression_log_count"] = 0
+    reset_start_screen_suppression(runtime_state)
     runtime_state["recording_previous_active_compact"] = None
     if result.get("source") == "bot_control" and session.get("recording_source") == "auto":
         print(
@@ -1339,6 +1361,18 @@ def recording_response_fields(runtime_state: dict[str, object]) -> dict[str, obj
         "recording_start_screen_stop_suppression_reason": runtime_state.get(
             "recording_start_screen_stop_suppression_reason"
         ),
+        "recording_start_screen_suppressed_frame_count": runtime_state.get(
+            "recording_start_screen_suppressed_frame_count"
+        ),
+        "recording_start_screen_suppressed_elapsed": runtime_state.get(
+            "recording_start_screen_suppressed_elapsed"
+        ),
+        "recording_start_screen_stale_timeout_active": runtime_state.get(
+            "recording_start_screen_stale_timeout_active"
+        ) is True,
+        "recording_start_screen_stale_timeout_reason": runtime_state.get(
+            "recording_start_screen_stale_timeout_reason"
+        ),
     }
 
 
@@ -1376,13 +1410,17 @@ def auto_recording_stop_reason(runtime_state: dict[str, object], data: dict[str,
         session_event.get("type") if isinstance(session_event, dict) else None,
     )
     if session_event_type == "death":
+        reset_start_screen_suppression(runtime_state)
         return "death_event"
     if session_event_type == "start_screen" or data.get("start_screen_visible") is True:
-        if _should_stop_auto_recording_for_start_screen(runtime_state, data):
-            return "start_screen"
+        start_screen_reason = _auto_recording_start_screen_stop_reason(runtime_state, data)
+        if start_screen_reason is not None:
+            return start_screen_reason
         return None
     if session_event_type == "session_end":
+        reset_start_screen_suppression(runtime_state)
         return str(session_event_type)
+    reset_start_screen_suppression(runtime_state)
     snake_data = data.get("my_snake")
     if not isinstance(snake_data, dict):
         runtime_state["recording_missing_frame_count"] = int(
@@ -1407,10 +1445,23 @@ def auto_recording_stop_reason(runtime_state: dict[str, object], data: dict[str,
     return None
 
 
-def _should_stop_auto_recording_for_start_screen(
+def reset_start_screen_suppression(runtime_state: dict[str, object]) -> None:
+    runtime_state["recording_start_screen_candidate"] = False
+    runtime_state["recording_start_screen_stop_suppressed"] = False
+    runtime_state["recording_start_screen_stop_suppression_reason"] = None
+    runtime_state["recording_start_screen_suppression_log_count"] = 0
+    runtime_state["recording_start_screen_suppressed_frame_count"] = 0
+    runtime_state["recording_start_screen_suppressed_first_timestamp"] = None
+    runtime_state["recording_start_screen_suppressed_last_timestamp"] = None
+    runtime_state["recording_start_screen_suppressed_elapsed"] = None
+    runtime_state["recording_start_screen_stale_timeout_active"] = False
+    runtime_state["recording_start_screen_stale_timeout_reason"] = None
+
+
+def _auto_recording_start_screen_stop_reason(
     runtime_state: dict[str, object],
     data: dict[str, object],
-) -> bool:
+) -> str | None:
     runtime_state["recording_start_screen_candidate"] = True
     runtime_state["recording_start_screen_stop_suppressed"] = False
     runtime_state["recording_start_screen_stop_suppression_reason"] = None
@@ -1418,24 +1469,50 @@ def _should_stop_auto_recording_for_start_screen(
     recording_snake_id = runtime_state.get("recording_snake_id")
     snake_id = browser_snake_id(snake_data)
     if data.get("game_dead_mtm_active") is True:
-        return True
+        reset_start_screen_suppression(runtime_state)
+        runtime_state["recording_start_screen_candidate"] = True
+        return "start_screen"
     if data.get("playing") is False:
-        return True
+        reset_start_screen_suppression(runtime_state)
+        runtime_state["recording_start_screen_candidate"] = True
+        return "start_screen"
     if snake_data is None:
-        return True
+        reset_start_screen_suppression(runtime_state)
+        runtime_state["recording_start_screen_candidate"] = True
+        return "start_screen"
     if snake_data.get("playing") is False:
-        return True
+        reset_start_screen_suppression(runtime_state)
+        runtime_state["recording_start_screen_candidate"] = True
+        return "start_screen"
     if snake_data.get("dead") is True:
-        return True
+        reset_start_screen_suppression(runtime_state)
+        runtime_state["recording_start_screen_candidate"] = True
+        return "start_screen"
     if snake_data.get("alive") is False:
-        return True
+        reset_start_screen_suppression(runtime_state)
+        runtime_state["recording_start_screen_candidate"] = True
+        return "start_screen"
     if recording_snake_id is not None and snake_id is not None and snake_id != recording_snake_id:
-        return True
+        reset_start_screen_suppression(runtime_state)
+        runtime_state["recording_start_screen_candidate"] = True
+        return "start_screen"
     if data.get("my_snake_present") is False:
-        return True
+        reset_start_screen_suppression(runtime_state)
+        runtime_state["recording_start_screen_candidate"] = True
+        return "start_screen"
 
     runtime_state["recording_start_screen_stop_suppressed"] = True
     runtime_state["recording_start_screen_stop_suppression_reason"] = "playable_snake_present"
+    now = time.time()
+    first = runtime_state.get("recording_start_screen_suppressed_first_timestamp")
+    if not isinstance(first, (int, float)):
+        first = now
+        runtime_state["recording_start_screen_suppressed_first_timestamp"] = first
+    frame_count = int(runtime_state.get("recording_start_screen_suppressed_frame_count", 0)) + 1
+    elapsed = max(0.0, now - float(first))
+    runtime_state["recording_start_screen_suppressed_frame_count"] = frame_count
+    runtime_state["recording_start_screen_suppressed_last_timestamp"] = now
+    runtime_state["recording_start_screen_suppressed_elapsed"] = elapsed
     log_count = int(runtime_state.get("recording_start_screen_suppression_log_count", 0))
     if log_count == 0 or log_count % 300 == 0:
         print(
@@ -1443,7 +1520,21 @@ def _should_stop_auto_recording_for_start_screen(
             f"playable snake still present snake_id={snake_id}"
         )
     runtime_state["recording_start_screen_suppression_log_count"] = log_count + 1
-    return False
+    if (
+        frame_count > START_SCREEN_SUPPRESSION_MAX_FRAMES
+        or elapsed > START_SCREEN_SUPPRESSION_MAX_SECONDS
+    ):
+        runtime_state["recording_start_screen_stale_timeout_active"] = True
+        runtime_state["recording_start_screen_stale_timeout_reason"] = (
+            "start_screen_stale_playable_timeout"
+        )
+        print(
+            "Auto recording stale start-screen suppression timed out: "
+            f"playable snake still present snake_id={snake_id} "
+            f"frames={frame_count} elapsed={elapsed:.2f}"
+        )
+        return "start_screen_stale_playable_timeout"
+    return None
 
 
 def auto_recording_stop_event(runtime_state: dict[str, object], data: dict[str, object], reason: str) -> dict[str, object]:
@@ -1463,6 +1554,21 @@ def auto_recording_stop_event(runtime_state: dict[str, object], data: dict[str, 
     session_event = data.get("session_event") if isinstance(data.get("session_event"), dict) else None
     if session_event is not None:
         event["reported_event"] = session_event
+    if reason == "start_screen_stale_playable_timeout":
+        event.update({
+            "recording_start_screen_suppressed_frame_count": runtime_state.get(
+                "recording_start_screen_suppressed_frame_count"
+            ),
+            "recording_start_screen_suppressed_elapsed": runtime_state.get(
+                "recording_start_screen_suppressed_elapsed"
+            ),
+            "recording_start_screen_stale_timeout_active": runtime_state.get(
+                "recording_start_screen_stale_timeout_active"
+            ) is True,
+            "recording_start_screen_stale_timeout_reason": runtime_state.get(
+                "recording_start_screen_stale_timeout_reason"
+            ),
+        })
     return event
 
 
@@ -1484,10 +1590,7 @@ def start_auto_recording_if_needed(runtime_state: dict[str, object], data: dict[
     runtime_state["recording_enabled"] = True
     runtime_state["recording_snake_id"] = snake_id
     runtime_state["recording_missing_frame_count"] = 0
-    runtime_state["recording_start_screen_candidate"] = False
-    runtime_state["recording_start_screen_stop_suppressed"] = False
-    runtime_state["recording_start_screen_stop_suppression_reason"] = None
-    runtime_state["recording_start_screen_suppression_log_count"] = 0
+    reset_start_screen_suppression(runtime_state)
     print(f"Auto recording start trigger: playable_snake snake_id={snake_id}")
     print(f"Auto session recording started: {session['path']} snake_id={snake_id}")
     return True

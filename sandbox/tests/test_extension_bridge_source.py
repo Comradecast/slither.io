@@ -55,6 +55,12 @@ def _runtime_state(tmp_path: Path) -> dict[str, object]:
         "recording_start_screen_stop_suppressed": False,
         "recording_start_screen_stop_suppression_reason": None,
         "recording_start_screen_suppression_log_count": 0,
+        "recording_start_screen_suppressed_frame_count": 0,
+        "recording_start_screen_suppressed_first_timestamp": None,
+        "recording_start_screen_suppressed_last_timestamp": None,
+        "recording_start_screen_suppressed_elapsed": None,
+        "recording_start_screen_stale_timeout_active": False,
+        "recording_start_screen_stale_timeout_reason": None,
         "recording_previous_active_compact": None,
         "stats": {"messages_received": 0, "records_written": 0},
         "behavior_mode": "normal",
@@ -927,6 +933,8 @@ def test_start_screen_does_not_finalize_when_playable_snake_present(tmp_path):
     assert state["recording_start_screen_candidate"] is True
     assert state["recording_start_screen_stop_suppressed"] is True
     assert state["recording_start_screen_stop_suppression_reason"] == "playable_snake_present"
+    assert state["recording_start_screen_suppressed_frame_count"] == 1
+    assert state["recording_start_screen_stale_timeout_active"] is False
 
 
 def test_start_screen_suppression_diagnostics_are_returned_and_recorded(tmp_path):
@@ -941,12 +949,19 @@ def test_start_screen_suppression_diagnostics_are_returned_and_recorded(tmp_path
     assert response["recording_start_screen_candidate"] is True
     assert response["recording_start_screen_stop_suppressed"] is True
     assert response["recording_start_screen_stop_suppression_reason"] == "playable_snake_present"
+    assert response["recording_start_screen_suppressed_frame_count"] == 1
+    assert response["recording_start_screen_stale_timeout_active"] is False
+    assert response["recording_start_screen_stale_timeout_reason"] is None
 
     append_recording_record(state, raw_data=frame, decision=None, action=None)
     record = json.loads(Path(state["recording_session"]["path"]).read_text(encoding="utf-8").strip())
     assert record["recording_start_screen_candidate"] is True
     assert record["recording_start_screen_stop_suppressed"] is True
     assert record["recording_start_screen_stop_suppression_reason"] == "playable_snake_present"
+    assert record["recording_start_screen_suppressed_frame_count"] == 1
+    assert record["recording_start_screen_suppressed_elapsed"] is not None
+    assert record["recording_start_screen_stale_timeout_active"] is False
+    assert record["recording_start_screen_stale_timeout_reason"] is None
 
 
 def test_start_screen_finalizes_when_playing_false(tmp_path):
@@ -994,10 +1009,104 @@ def test_repeated_playable_start_screen_frames_keep_single_auto_recording_open(t
     assert state["recording_enabled"] is True
 
 
+def test_repeated_playable_start_screen_frames_below_timeout_remain_suppressed(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    frame = _playable_frame("auto-1")
+    frame["session_event_type"] = "start_screen"
+    frame["start_screen_visible"] = True
+
+    results = [finalize_auto_recording_if_needed(state, frame) for _ in range(30)]
+
+    assert all(result is None for result in results)
+    assert state["recording_session"] is not None
+    assert state["recording_start_screen_suppressed_frame_count"] == 30
+    assert state["recording_start_screen_stale_timeout_active"] is False
+
+
+def test_repeated_playable_start_screen_frames_above_timeout_finalize(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    frame = _playable_frame("auto-1")
+    frame["session_event_type"] = "start_screen"
+    frame["start_screen_visible"] = True
+
+    results = [finalize_auto_recording_if_needed(state, frame) for _ in range(31)]
+
+    assert all(result is None for result in results[:30])
+    result = results[-1]
+    assert result is not None
+    assert result["reason"] == "start_screen_stale_playable_timeout"
+    assert state["recording_session"] is None
+    records = [
+        json.loads(line)
+        for line in Path(result["path"]).read_text(encoding="utf-8").splitlines()
+    ]
+    final_record = records[-1]
+    assert final_record["event"]["type"] == "session_end"
+    assert final_record["event"]["reason"] == "start_screen_stale_playable_timeout"
+    assert final_record["recording_stop_reason"] == "start_screen_stale_playable_timeout"
+    assert final_record["recording_start_screen_suppressed_frame_count"] == 31
+    assert final_record["recording_start_screen_suppressed_elapsed"] is not None
+    assert final_record["recording_start_screen_stale_timeout_active"] is True
+    assert (
+        final_record["recording_start_screen_stale_timeout_reason"]
+        == "start_screen_stale_playable_timeout"
+    )
+    assert final_record["event"]["recording_start_screen_suppressed_frame_count"] == 31
+    assert final_record["event"]["recording_start_screen_stale_timeout_active"] is True
+
+
+def test_death_event_finalizes_before_start_screen_stale_timeout(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    stale_frame = _playable_frame("auto-1")
+    stale_frame["session_event_type"] = "start_screen"
+    stale_frame["start_screen_visible"] = True
+    for _ in range(30):
+        assert finalize_auto_recording_if_needed(state, stale_frame) is None
+
+    death_frame = _playable_frame("auto-1")
+    death_frame["session_event_type"] = "death"
+    result = finalize_auto_recording_if_needed(state, death_frame)
+
+    assert result is not None
+    assert result["reason"] == "death_event"
+    final_record = [
+        json.loads(line)
+        for line in Path(result["path"]).read_text(encoding="utf-8").splitlines()
+    ][-1]
+    assert final_record["event"]["reason"] == "death_event"
+    assert final_record["recording_start_screen_stale_timeout_active"] is False
+
+
+def test_new_auto_recording_resets_start_screen_suppression_counters(tmp_path):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    stale_frame = _playable_frame("auto-1")
+    stale_frame["session_event_type"] = "start_screen"
+    stale_frame["start_screen_visible"] = True
+    for _ in range(5):
+        assert finalize_auto_recording_if_needed(state, stale_frame) is None
+    finalize_active_auto_recording(state, reason="extension_disconnected")
+
+    started = start_auto_recording_if_needed(state, _playable_frame("auto-2"))
+
+    assert started is True
+    assert state["recording_start_screen_candidate"] is False
+    assert state["recording_start_screen_stop_suppressed"] is False
+    assert state["recording_start_screen_suppressed_frame_count"] == 0
+    assert state["recording_start_screen_suppressed_elapsed"] is None
+    assert state["recording_start_screen_stale_timeout_active"] is False
+    assert state["recording_start_screen_stale_timeout_reason"] is None
+
+
 def test_bridge_source_contains_start_screen_suppression_log_string():
     source = _source()
 
     assert "Auto recording start-screen stop suppressed" in source
+    assert "start_screen_stale_playable_timeout" in source
+    assert "stale start-screen suppression timed out" in source
 
 
 def test_repeated_recording_false_packets_do_not_finalize_repeatedly(tmp_path):
@@ -1155,6 +1264,10 @@ def test_bridge_response_source_includes_recording_diagnostics():
     assert '"browser_dead"' in source
     assert '"browser_my_snake_present"' in source
     assert '"browser_payload_has_liveness"' in source
+    assert '"recording_start_screen_suppressed_frame_count"' in source
+    assert '"recording_start_screen_suppressed_elapsed"' in source
+    assert '"recording_start_screen_stale_timeout_active"' in source
+    assert '"recording_start_screen_stale_timeout_reason"' in source
 
 
 def test_recording_session_creates_empty_file_on_start(tmp_path):
