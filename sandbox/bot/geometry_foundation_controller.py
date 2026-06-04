@@ -417,6 +417,11 @@ class GeometryFoundationController:
             ranked,
             previous_selected_heading,
         )
+        if pressure_active and not no_safe_candidate:
+            reachable_selected = self._promote_reachable_pressure_candidate(selected, ranked)
+            if reachable_selected is not selected:
+                selected = reachable_selected
+                ranked = [selected] + [candidate for candidate in ranked if candidate is not selected]
         summaries = self._candidate_summaries(candidates, normal_candidates)
         rejected = tuple(candidate for candidate in candidates if candidate.rejection_reason)
         reachable_candidate_count = sum(
@@ -916,6 +921,29 @@ class GeometryFoundationController:
         if not isinstance(left, (int, float)) or not isinstance(right, (int, float)):
             return False
         return abs(LiveGeometryAnalyzer.normalize_angle(float(left) - float(right))) <= math.radians(tolerance_degrees)
+
+    def _promote_reachable_pressure_candidate(
+        self,
+        selected: TrajectoryCandidate,
+        ranked: list[TrajectoryCandidate],
+    ) -> TrajectoryCandidate:
+        if selected.reachable_within_horizon is not False:
+            return selected
+        selected_total = self._finite_or_default(selected.effective_total_clearance, -9999.0)
+        for candidate in ranked:
+            if candidate is selected:
+                continue
+            if candidate.rejection_reason is not None:
+                continue
+            if candidate.reachable_within_horizon is not True:
+                continue
+            if candidate.collision_imminent and not selected.collision_imminent:
+                continue
+            candidate_total = self._finite_or_default(candidate.effective_total_clearance, -9999.0)
+            if candidate_total < selected_total - self.HEADING_FLIP_MATERIAL_CLEARANCE_DELTA:
+                continue
+            return candidate
+        return selected
 
     def _candidate_source(
         self,

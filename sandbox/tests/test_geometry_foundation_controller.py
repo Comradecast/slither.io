@@ -632,6 +632,38 @@ def test_no_safe_least_bad_uses_relative_escape_source():
     assert ranked[0].candidate_source == "full_circle_expanded"
 
 
+def test_pressure_promotion_prefers_reachable_candidate_over_unreachable_high_score():
+    controller = GeometryFoundationController()
+    unreachable = _trajectory_candidate(
+        heading=2.4,
+        total_score=1000.0,
+        min_total_clearance=20.0,
+        effective_total_clearance=20.0,
+        effective_body_clearance=20.0,
+        pressure_escape_bucket="flat",
+        clearance_pressure_level="danger",
+        reachable_within_horizon=False,
+        turn_lag_penalty=200.0,
+        turn_lag_pressure="danger",
+    )
+    reachable = _trajectory_candidate(
+        heading=0.2,
+        total_score=50.0,
+        min_total_clearance=10.0,
+        effective_total_clearance=10.0,
+        effective_body_clearance=10.0,
+        pressure_escape_bucket="flat",
+        clearance_pressure_level="danger",
+        reachable_within_horizon=True,
+        turn_lag_penalty=0.0,
+        turn_lag_pressure="safe",
+    )
+
+    selected = controller._promote_reachable_pressure_candidate(unreachable, [unreachable, reachable])
+
+    assert selected is reachable
+
+
 def test_expanded_generation_remains_off_in_open_safe_state_with_escape_candidates():
     stable = _candidate_geometry(heading=0.0, body=140.0, head=200.0)
     improving = _candidate_geometry(heading=0.2, body=130.0, head=200.0)
