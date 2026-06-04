@@ -49,6 +49,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.append(str(REPO_ROOT))
 
 from sandbox.bot.controller import BotController
+from sandbox.bot.raw_hazard import raw_hazard_from_browser_state
 from sandbox.config import Config
 from sandbox.food import FoodItem
 from sandbox.snake import Snake
@@ -931,6 +932,14 @@ def _build_compact_record(
         "geometry_foundation_legacy_head_clearance_used": decision.get("geometry_foundation_legacy_head_clearance_used") if isinstance(decision, dict) else None,
         "geometry_foundation_effective_clearance_source": decision.get("geometry_foundation_effective_clearance_source") if isinstance(decision, dict) else None,
         "geometry_foundation_clearance_pressure_level": decision.get("geometry_foundation_clearance_pressure_level") if isinstance(decision, dict) else None,
+        "geometry_foundation_raw_hazard_active": decision.get("geometry_foundation_raw_hazard_active") if isinstance(decision, dict) else None,
+        "geometry_foundation_raw_hazard_pressure_level": decision.get("geometry_foundation_raw_hazard_pressure_level") if isinstance(decision, dict) else None,
+        "geometry_foundation_raw_hazard_source": decision.get("geometry_foundation_raw_hazard_source") if isinstance(decision, dict) else None,
+        "geometry_foundation_raw_hazard_body_clearance": decision.get("geometry_foundation_raw_hazard_body_clearance") if isinstance(decision, dict) else None,
+        "geometry_foundation_raw_hazard_head_clearance": decision.get("geometry_foundation_raw_hazard_head_clearance") if isinstance(decision, dict) else None,
+        "geometry_foundation_raw_hazard_effective_clearance": decision.get("geometry_foundation_raw_hazard_effective_clearance") if isinstance(decision, dict) else None,
+        "geometry_foundation_raw_hazard_overrode_model_safe": decision.get("geometry_foundation_raw_hazard_overrode_model_safe") if isinstance(decision, dict) else None,
+        "geometry_foundation_model_safe_but_raw_danger": decision.get("geometry_foundation_model_safe_but_raw_danger") if isinstance(decision, dict) else None,
         "geometry_foundation_pre_caution_squeeze_active": decision.get("geometry_foundation_pre_caution_squeeze_active") if isinstance(decision, dict) else None,
         "geometry_foundation_pre_caution_squeeze_reason": decision.get("geometry_foundation_pre_caution_squeeze_reason") if isinstance(decision, dict) else None,
         "geometry_foundation_pre_caution_negative_body_delta_frames": decision.get("geometry_foundation_pre_caution_negative_body_delta_frames") if isinstance(decision, dict) else None,
@@ -1763,7 +1772,8 @@ async def bot_handler(websocket, runtime_state: dict[str, object]):
             action = None
             if bot_enabled:
                 apply_runtime_behavior_mode(runtime_state)
-                action = bot_controller.update(enemy_snakes, foods)
+                raw_hazard = raw_hazard_from_browser_state(data, map_radius=map_radius).as_dict()
+                action = bot_controller.update(enemy_snakes, foods, raw_hazard=raw_hazard)
                 decision = bot_controller.last_decision
                 action_payload = {
                     "target_angle": action.target_angle,

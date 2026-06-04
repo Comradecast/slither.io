@@ -146,11 +146,13 @@ def test_runtime_applies_bridge_target_vector_and_boost_without_reselecting():
 def test_recording_lifecycle_does_not_wrap_action_serialization_source():
     source = _source()
     handler_body = source[source.index("async def bot_handler"):source.index("async def main")]
-    update_index = handler_body.index("action = bot_controller.update(enemy_snakes, foods)")
+    raw_hazard_index = handler_body.index("raw_hazard = raw_hazard_from_browser_state(data, map_radius=map_radius).as_dict()")
+    update_index = handler_body.index("action = bot_controller.update(enemy_snakes, foods, raw_hazard=raw_hazard)")
     append_index = handler_body.index("append_recording_record(")
     serialize_index = handler_body.index('target_x = my_snake_data["x"] + math.cos(action.target_angle) * 1000')
     serialize_end = handler_body.index("response.update(recording_response_fields(runtime_state))")
 
+    assert raw_hazard_index < update_index
     assert update_index < serialize_index
     assert append_index < serialize_index
     assert "recording" not in handler_body[serialize_index:serialize_end]
@@ -1308,6 +1310,14 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
             "geometry_foundation_legacy_head_clearance_used": False,
             "geometry_foundation_effective_clearance_source": "legacy_body",
             "geometry_foundation_clearance_pressure_level": "caution",
+            "geometry_foundation_raw_hazard_active": True,
+            "geometry_foundation_raw_hazard_pressure_level": "danger",
+            "geometry_foundation_raw_hazard_source": "raw_body",
+            "geometry_foundation_raw_hazard_body_clearance": 24.0,
+            "geometry_foundation_raw_hazard_head_clearance": 120.0,
+            "geometry_foundation_raw_hazard_effective_clearance": 24.0,
+            "geometry_foundation_raw_hazard_overrode_model_safe": True,
+            "geometry_foundation_model_safe_but_raw_danger": True,
             "geometry_foundation_pre_caution_squeeze_active": True,
             "geometry_foundation_pre_caution_squeeze_reason": "safe_body_clearance_collapsing_no_escape_candidates",
             "geometry_foundation_pre_caution_negative_body_delta_frames": 3,
@@ -1586,6 +1596,14 @@ def test_compact_record_flattens_remaining_safety_gate_fields_from_top_level():
     assert record["geometry_foundation_legacy_head_clearance_used"] is False
     assert record["geometry_foundation_effective_clearance_source"] == "legacy_body"
     assert record["geometry_foundation_clearance_pressure_level"] == "caution"
+    assert record["geometry_foundation_raw_hazard_active"] is True
+    assert record["geometry_foundation_raw_hazard_pressure_level"] == "danger"
+    assert record["geometry_foundation_raw_hazard_source"] == "raw_body"
+    assert record["geometry_foundation_raw_hazard_body_clearance"] == 24.0
+    assert record["geometry_foundation_raw_hazard_head_clearance"] == 120.0
+    assert record["geometry_foundation_raw_hazard_effective_clearance"] == 24.0
+    assert record["geometry_foundation_raw_hazard_overrode_model_safe"] is True
+    assert record["geometry_foundation_model_safe_but_raw_danger"] is True
     assert record["geometry_foundation_pre_caution_squeeze_active"] is True
     assert record["geometry_foundation_pre_caution_squeeze_reason"] == "safe_body_clearance_collapsing_no_escape_candidates"
     assert record["geometry_foundation_pre_caution_negative_body_delta_frames"] == 3

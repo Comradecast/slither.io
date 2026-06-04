@@ -63,7 +63,7 @@ def test_final_invariant_owns_geometry_boost_authority_source():
     assert '"geometry_foundation_final_boost": bool(invariant.boost)' in telemetry_block
 
 
-def _perception_state(*, obstacles=None, snakes=None, my_scale=None):
+def _perception_state(*, obstacles=None, snakes=None, my_scale=None, raw_hazard=None, food=None):
     return PerceptionState(
         my_id=1,
         my_head=Vector2(0.0, 0.0),
@@ -73,8 +73,10 @@ def _perception_state(*, obstacles=None, snakes=None, my_scale=None):
         my_radius=6.0,
         my_scale=my_scale,
         boundary_distance=3000.0,
+        visible_food=list(food or []),
         visible_obstacles=list(obstacles or []),
         visible_snakes=list(snakes or []),
+        raw_hazard=dict(raw_hazard or {}),
     )
 
 
@@ -979,6 +981,79 @@ def test_effective_clearance_uses_stricter_legacy_head_clearance():
     assert candidate.effective_head_clearance < 0.0
     assert candidate.legacy_head_clearance_used is True
     assert candidate.collision_imminent is True
+
+
+def test_model_safe_raw_body_danger_overrides_effective_clearance_and_telemetry():
+    perception = _perception_state(
+        raw_hazard={
+            "raw_hazard_active": True,
+            "raw_hazard_pressure_level": "danger",
+            "raw_hazard_source": "raw_body",
+            "nearest_raw_enemy_body_clearance": 20.0,
+            "nearest_raw_enemy_head_clearance": 180.0,
+        },
+    )
+    controller = GeometryFoundationController()
+    decision = controller.decide(perception, IntentContext(kind="food", target_x=100.0, target_y=0.0))
+    invariant = controller.final_safety_invariant_check(perception, decision)
+    telemetry = controller.telemetry(decision, invariant)
+
+    assert decision.intent_context.kind == "food"
+    assert decision.selected_candidate.effective_body_clearance == pytest.approx(20.0)
+    assert decision.selected_candidate.effective_clearance_source == "raw_hazard_body"
+    assert decision.selected_candidate.clearance_pressure_level == "danger"
+    assert telemetry["geometry_foundation_raw_hazard_active"] is True
+    assert telemetry["geometry_foundation_raw_hazard_pressure_level"] == "danger"
+    assert telemetry["geometry_foundation_raw_hazard_source"] == "raw_body"
+    assert telemetry["geometry_foundation_raw_hazard_body_clearance"] == pytest.approx(20.0)
+    assert telemetry["geometry_foundation_raw_hazard_effective_clearance"] == pytest.approx(20.0)
+    assert telemetry["geometry_foundation_raw_hazard_overrode_model_safe"] is True
+    assert telemetry["geometry_foundation_model_safe_but_raw_danger"] is True
+
+
+def test_raw_hazard_reduces_food_intent_under_pressure():
+    food = FoodItem(100.0, 0.0, value=10.0)
+    safe = _perception_state(food=[food])
+    raw = _perception_state(
+        food=[food],
+        raw_hazard={
+            "raw_hazard_active": True,
+            "raw_hazard_pressure_level": "danger",
+            "raw_hazard_source": "raw_body",
+            "nearest_raw_enemy_body_clearance": 20.0,
+        },
+    )
+    controller = GeometryFoundationController()
+    intent = IntentContext(kind="food", target_x=100.0, target_y=0.0)
+    candidate = _candidate_geometry(heading=0.0, body=200.0, head=200.0)
+
+    safe_candidate = controller._trajectory_candidate(safe, intent, candidate, ())
+    raw_candidate = controller._trajectory_candidate(raw, intent, candidate, ())
+
+    assert safe_candidate.intent_score > 0.0
+    assert raw_candidate.intent_score == pytest.approx(safe_candidate.intent_score * 0.2)
+    assert raw_candidate.clearance_pressure_level == "danger"
+
+
+def test_raw_hazard_pressure_expands_escape_generation_when_model_safe():
+    perception = _perception_state(
+        raw_hazard={
+            "raw_hazard_active": True,
+            "raw_hazard_pressure_level": "danger",
+            "raw_hazard_source": "raw_body",
+            "nearest_raw_enemy_body_clearance": 20.0,
+        },
+    )
+    worsening = _candidate_geometry(heading=0.0, body=140.0, head=140.0, trend=-20.0)
+    controller = _FixedHeadingController(
+        _FixedGeometryAnalyzer([worsening]),
+        [worsening.heading],
+    )
+
+    decision = controller.decide(perception, IntentContext(kind="survive"))
+
+    assert decision.escape_generation_expanded is True
+    assert decision.escape_generation_reason == "danger_no_body_escape_candidates"
 
 
 def test_soft_danger_buffer_penalizes_near_zero_effective_clearance():

@@ -227,6 +227,15 @@ Strong reachable escapes are preferred under body pressure. Safe pressure frames
 still report the bucket, but pressure escape score remains zero. Boost behavior
 and legacy authority remain unchanged.
 
+Raw browser hazard authority is fail-closed. The bridge derives raw enemy
+head/body clearances from browser snake payloads before perception filtering and
+passes them into `PerceptionState.raw_hazard`. Geometry scoring includes those
+raw clearances as stricter effective body/head clearances, so raw danger can
+turn a filtered-model `safe` frame into caution/danger/collision pressure. When
+raw visibility is missing while playable, the controller records uncertainty,
+does not boost, reduces food influence, and uses conservative survival/recovery
+heading pressure until raw visibility returns.
+
 If normal candidates provide no useful body escape under pre-caution,
 caution, danger, or collision pressure, the controller expands candidate
 generation before final ranking. The expanded set keeps the normal headings and
@@ -294,6 +303,14 @@ geometry_foundation_legacy_body_clearance_used
 geometry_foundation_legacy_head_clearance_used
 geometry_foundation_effective_clearance_source
 geometry_foundation_clearance_pressure_level
+geometry_foundation_raw_hazard_active
+geometry_foundation_raw_hazard_pressure_level
+geometry_foundation_raw_hazard_source
+geometry_foundation_raw_hazard_body_clearance
+geometry_foundation_raw_hazard_head_clearance
+geometry_foundation_raw_hazard_effective_clearance
+geometry_foundation_raw_hazard_overrode_model_safe
+geometry_foundation_model_safe_but_raw_danger
 geometry_foundation_pre_caution_squeeze_active
 geometry_foundation_pre_caution_squeeze_reason
 geometry_foundation_pre_caution_negative_body_delta_frames
@@ -397,16 +414,18 @@ geometry_vs_legacy_heading_delta
 geometry_vs_legacy_score_delta
 ```
 
-Death-adjacent perception diagnostics live beside the geometry telemetry but do
-not feed the controller. Runtime frames expose raw browser enemy counts, trail
-point counts, and nearest raw enemy head/body distances. The bridge preserves
-raw-to-visible, visible-to-perception, perception-to-threat, and raw-to-threat
-drop counts in compact JSONL. Perception adds nearest processed enemy head/body
-distances and processed/filter counts. On death/session-end records, the bridge
-copies a small previous-active-frame snapshot and classifies the mismatch when
-the browser reports death after the model reported safe pressure and zero active
-threats. This is for official live recording diagnosis only; heading scoring,
-pressure buckets, boost policy, and recording lifecycle are unchanged.
+Death-adjacent perception diagnostics live beside the geometry telemetry. Raw
+browser enemy head/body clearances are also active geometry authority: they can
+override filtered-model safe pressure, contribute to effective clearances,
+dampen food intent, and expand escape generation. Runtime frames expose raw
+browser enemy counts, trail point counts, and nearest raw enemy head/body
+distances. The bridge preserves raw-to-visible, visible-to-perception,
+perception-to-threat, and raw-to-threat drop counts in compact JSONL. Perception
+adds nearest processed enemy head/body distances and processed/filter counts. On
+death/session-end records, the bridge copies a small previous-active-frame
+snapshot and classifies the mismatch when the browser reports death after the
+model reported safe pressure and zero active threats. Recording lifecycle, boost
+policy, and legacy authority remain unchanged.
 
 Clearance pressure is classified as `safe`, `caution`, `danger`, or
 `collision`. Body thresholds are 60/30/0 units; head thresholds are 80/50/0

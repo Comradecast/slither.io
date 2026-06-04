@@ -106,6 +106,33 @@ def test_geometry_foundation_last_decision_includes_boost_telemetry_fields():
     assert decision["final_boost"] is False
 
 
+def test_geometry_foundation_missing_raw_visibility_is_fail_closed_without_boost():
+    Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = True
+    Config.LEGACY_CONTROLLER_TELEMETRY_ENABLED = True
+    snake = Snake(1, 0, 0, 0)
+    controller = BotController(snake)
+
+    action = controller.update(
+        [snake],
+        [FoodItem(100.0, 0.0, value=10.0)],
+        raw_hazard={
+            "raw_hazard_active": True,
+            "raw_hazard_pressure_level": "caution",
+            "raw_hazard_source": "raw_visibility_uncertain",
+            "raw_hazard_uncertainty": True,
+        },
+    )
+
+    decision = controller.last_decision
+    assert action.boost is False
+    assert decision["geometry_foundation_final_boost"] is False
+    assert decision["geometry_foundation_raw_hazard_active"] is True
+    assert decision["geometry_foundation_raw_hazard_pressure_level"] == "caution"
+    assert decision["geometry_foundation_raw_hazard_source"] == "raw_visibility_uncertain"
+    assert decision["geometry_foundation_selected_reason"] == "raw_hazard_pressure"
+    assert decision["controller_architecture"] == "geometry_foundation"
+
+
 def test_geometry_foundation_last_decision_includes_pre_caution_and_expansion_telemetry_fields():
     snake = Snake(1, 0, 0, 0)
     controller = BotController(snake)

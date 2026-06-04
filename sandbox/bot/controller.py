@@ -71,11 +71,22 @@ class BotController:
         self._shadow_abort_cooldown_remaining = 0
         self._unified_scorer_override_frames_count = 0
 
-    def update(self, snakes: list, food_items: list, tick: int = 0) -> BotAction:
+    def update(
+        self,
+        snakes: list,
+        food_items: list,
+        tick: int = 0,
+        raw_hazard: dict[str, object] | None = None,
+    ) -> BotAction:
         if not self.snake.alive:
             return BotAction(target_angle=self.snake.angle, boost=False)
 
-        perception_state = self.perception.build(self.snake, snakes, food_items)
+        perception_state = self.perception.build(
+            self.snake,
+            snakes,
+            food_items,
+            raw_hazard=raw_hazard,
+        )
         if Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED:
             return self._update_geometry_foundation(perception_state, tick=tick)
 

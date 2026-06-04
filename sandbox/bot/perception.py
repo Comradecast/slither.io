@@ -103,6 +103,7 @@ class PerceptionState:
     recent_missing_threat_count: int = 0
     closing_threat_count: int = 0
     diagnostics: dict[str, object] = field(default_factory=dict)
+    raw_hazard: dict[str, object] = field(default_factory=dict)
 
 
 class Perception:
@@ -117,7 +118,13 @@ class Perception:
         self._snake_memory: dict[int, TrackMemory] = {}
         self._threat_memory: dict[tuple[int, int | None], TrackMemory] = {}
 
-    def build(self, my_snake, snakes: list, food_items: list) -> PerceptionState:
+    def build(
+        self,
+        my_snake,
+        snakes: list,
+        food_items: list,
+        raw_hazard: dict[str, object] | None = None,
+    ) -> PerceptionState:
         # Distance to boundary from head
         dist_to_center = my_snake.pos.length()
         boundary_distance = Config.WORLD_RADIUS - dist_to_center
@@ -330,6 +337,7 @@ class Perception:
             recent_missing_threat_count=len(recent_missing_threats),
             closing_threat_count=closing_threat_count,
             diagnostics=diagnostics,
+            raw_hazard=dict(raw_hazard or {}),
         )
 
     def _is_encircled(

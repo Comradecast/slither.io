@@ -149,6 +149,8 @@ class GeometryDecision:
     no_safe_selected_candidate_source: str | None = None
     open_arc_escape_heading: float | None = None
     open_arc_escape_used: bool = False
+    raw_hazard: dict[str, object] | None = None
+    model_clearance_pressure_level: str = "safe"
 
 
 @dataclass(frozen=True)
@@ -225,6 +227,8 @@ class GeometryFoundationController:
         self._pre_caution_negative_total_delta_frames = 0
 
     def derive_intent_context(self, perception_state) -> IntentContext:
+        if self._raw_hazard_active(perception_state):
+            return IntentContext(kind="survive", reason="raw_hazard_pressure")
         body_clearance = self._nearest_body_clearance(perception_state)
         head_clearance = self._nearest_head_clearance(perception_state)
         if perception_state.boundary_distance < self.BOUNDARY_LOW_CLEARANCE:
@@ -260,6 +264,7 @@ class GeometryFoundationController:
         previous_selected_heading: float | None = None,
     ) -> GeometryDecision:
         intent = intent or self.derive_intent_context(perception_state)
+        model_pressure = self._model_clearance_pressure_level(perception_state)
         movement_heading = self._movement_heading_or_current(
             perception_state,
             observed_movement_heading,
@@ -499,6 +504,8 @@ class GeometryFoundationController:
             no_safe_selected_candidate_source=selected.candidate_source if no_safe_candidate else None,
             open_arc_escape_heading=open_arc_escape_heading,
             open_arc_escape_used=open_arc_escape_used,
+            raw_hazard=dict(getattr(perception_state, "raw_hazard", {}) or {}),
+            model_clearance_pressure_level=model_pressure,
         )
 
     def final_safety_invariant_check(
@@ -646,6 +653,24 @@ class GeometryFoundationController:
             for candidate in decision.top_candidates
             if candidate.pressure_escape_bucket == "strong_escape"
         )
+        raw_hazard = decision.raw_hazard or {}
+        raw_body = self._raw_hazard_body_clearance(raw_hazard)
+        raw_head = self._raw_hazard_head_clearance(raw_hazard)
+        raw_effective = self._strictest_source({
+            "raw_hazard_body": raw_body,
+            "raw_hazard_head": raw_head,
+        })[1]
+        raw_pressure = self._raw_hazard_pressure_level(raw_hazard)
+        raw_active = self._raw_hazard_active_dict(raw_hazard)
+        raw_overrode_safe = decision.model_clearance_pressure_level == "safe" and raw_pressure in {
+            "caution",
+            "danger",
+            "collision",
+        }
+        model_safe_but_raw_danger = (
+            decision.model_clearance_pressure_level == "safe"
+            and raw_pressure in {"danger", "collision"}
+        )
         return {
             "controller_architecture": "geometry_foundation",
             "geometry_foundation_enabled": True,
@@ -675,6 +700,14 @@ class GeometryFoundationController:
             "geometry_foundation_legacy_head_clearance_used": selected.legacy_head_clearance_used,
             "geometry_foundation_effective_clearance_source": selected.effective_clearance_source,
             "geometry_foundation_clearance_pressure_level": selected.clearance_pressure_level,
+            "geometry_foundation_raw_hazard_active": raw_active,
+            "geometry_foundation_raw_hazard_pressure_level": raw_pressure,
+            "geometry_foundation_raw_hazard_source": raw_hazard.get("raw_hazard_source") or raw_hazard.get("source"),
+            "geometry_foundation_raw_hazard_body_clearance": raw_body,
+            "geometry_foundation_raw_hazard_head_clearance": raw_head,
+            "geometry_foundation_raw_hazard_effective_clearance": raw_effective,
+            "geometry_foundation_raw_hazard_overrode_model_safe": raw_overrode_safe,
+            "geometry_foundation_model_safe_but_raw_danger": model_safe_but_raw_danger,
             "geometry_foundation_pre_caution_squeeze_active": decision.pre_caution_squeeze_active,
             "geometry_foundation_pre_caution_squeeze_reason": decision.pre_caution_squeeze_reason,
             "geometry_foundation_pre_caution_negative_body_delta_frames": decision.pre_caution_negative_body_delta_frames,
@@ -1254,7 +1287,10 @@ class GeometryFoundationController:
         )
         survival_score += pressure_bucket["score"]
         intent_score = self._intent_score(perception_state, intent, candidate)
-        if active_pressure_level in {"caution", "danger", "collision"} and self._body_pressure_source(effective["source"]):
+        if active_pressure_level in {"caution", "danger", "collision"} and (
+            self._body_pressure_source(effective["source"])
+            or self._raw_hazard_active(perception_state)
+        ):
             intent_score *= 0.2
         turn_cost_score = -abs(
             LiveGeometryAnalyzer.normalize_angle(candidate.heading - reachability["movement_heading"])
@@ -1904,6 +1940,12 @@ class GeometryFoundationController:
         return perception_state.my_angle
 
     def _current_clearance_pressure_level(self, perception_state) -> str:
+        return self._stronger_pressure_level(
+            self._model_clearance_pressure_level(perception_state),
+            self._raw_hazard_pressure_level(getattr(perception_state, "raw_hazard", {}) or {}),
+        )
+
+    def _model_clearance_pressure_level(self, perception_state) -> str:
         return self._clearance_pressure_level(
             self._nearest_body_clearance(perception_state),
             self._nearest_head_clearance(perception_state),
@@ -1953,13 +1995,16 @@ class GeometryFoundationController:
     def _effective_clearance(cls, perception_state, candidate: CandidateGeometry) -> dict[str, object]:
         legacy_body = cls._nearest_body_clearance(perception_state)
         legacy_head = cls._nearest_head_clearance(perception_state)
+        raw_hazard = getattr(perception_state, "raw_hazard", {}) or {}
         body_values = {
             "legacy_body": legacy_body,
+            "raw_hazard_body": cls._raw_hazard_body_clearance(raw_hazard),
             "current_scale_body": candidate.current_body_clearance,
             "swept_body": candidate.swept_min_body_clearance,
         }
         head_values = {
             "legacy_head": legacy_head,
+            "raw_hazard_head": cls._raw_hazard_head_clearance(raw_hazard),
             "current_scale_head": candidate.current_head_clearance,
             "swept_head": candidate.swept_min_head_clearance,
         }
@@ -1998,6 +2043,43 @@ class GeometryFoundationController:
             "legacy_head_used": head_source == "legacy_head",
             "source": source,
         }
+
+    @classmethod
+    def _raw_hazard_active(cls, perception_state) -> bool:
+        return cls._raw_hazard_active_dict(getattr(perception_state, "raw_hazard", {}) or {})
+
+    @staticmethod
+    def _raw_hazard_active_dict(raw_hazard: dict[str, object]) -> bool:
+        if raw_hazard.get("raw_hazard_active") is True or raw_hazard.get("active") is True:
+            return True
+        if raw_hazard.get("raw_hazard_uncertainty") is True or raw_hazard.get("uncertainty") is True:
+            return True
+        return (raw_hazard.get("raw_hazard_pressure_level") or raw_hazard.get("pressure_level")) in {
+            "caution",
+            "danger",
+            "collision",
+        }
+
+    @staticmethod
+    def _raw_hazard_pressure_level(raw_hazard: dict[str, object]) -> str:
+        pressure = raw_hazard.get("raw_hazard_pressure_level") or raw_hazard.get("pressure_level")
+        return pressure if pressure in {"safe", "caution", "danger", "collision"} else "safe"
+
+    @staticmethod
+    def _raw_hazard_body_clearance(raw_hazard: dict[str, object]) -> float | None:
+        for key in ("nearest_raw_enemy_body_clearance", "body_clearance"):
+            value = raw_hazard.get(key)
+            if isinstance(value, (int, float)) and math.isfinite(float(value)):
+                return float(value)
+        return None
+
+    @staticmethod
+    def _raw_hazard_head_clearance(raw_hazard: dict[str, object]) -> float | None:
+        for key in ("nearest_raw_enemy_head_clearance", "head_clearance"):
+            value = raw_hazard.get(key)
+            if isinstance(value, (int, float)) and math.isfinite(float(value)):
+                return float(value)
+        return None
 
     @staticmethod
     def _strictest_source(values: dict[str, float | None]) -> tuple[str | None, float | None]:

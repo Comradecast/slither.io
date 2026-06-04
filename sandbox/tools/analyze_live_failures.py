@@ -180,6 +180,7 @@ def summarize_file(path: Path) -> RecordingSummary:
     failure_class = classify(records, active, final)
     metrics = {
         "pressure": distribution(active, "geometry_foundation_clearance_pressure_level"),
+        "raw_hazard_pressure": distribution(active, "geometry_foundation_raw_hazard_pressure_level"),
         "selected_bucket": distribution(active, "geometry_foundation_selected_escape_bucket"),
         "candidate_source": distribution(active, "geometry_foundation_selected_candidate_source"),
         "pre_caution_frames": count_truthy(active, "geometry_foundation_pre_caution_squeeze_active"),
@@ -196,6 +197,12 @@ def summarize_file(path: Path) -> RecordingSummary:
         "effective_total": stats(active, "geometry_foundation_effective_total_clearance"),
         "enemy_intercept": stats(active, "geometry_foundation_enemy_head_intercept_risk"),
         "raw_snakes": stats(active, "raw_snake_count"),
+        "raw_hazard_active_frames": count_truthy(active, "geometry_foundation_raw_hazard_active"),
+        "raw_hazard_overrode_model_safe_frames": count_truthy(active, "geometry_foundation_raw_hazard_overrode_model_safe"),
+        "model_safe_but_raw_danger_frames": count_truthy(active, "geometry_foundation_model_safe_but_raw_danger"),
+        "raw_hazard_body_clearance": stats(active, "geometry_foundation_raw_hazard_body_clearance"),
+        "raw_hazard_head_clearance": stats(active, "geometry_foundation_raw_hazard_head_clearance"),
+        "raw_hazard_effective_clearance": stats(active, "geometry_foundation_raw_hazard_effective_clearance"),
         "visible_snakes": stats(active, "visible_snake_count"),
         "perception_enemies": stats(active, "perception_processed_enemy_count"),
         "active_threats": stats(active, "active_threat_count"),
@@ -306,6 +313,7 @@ def make_report(summaries: list[RecordingSummary]) -> str:
             metrics = summary.metrics
             lines.append(
                 f"- `{summary.path.name}`: pressure `{last.get('geometry_foundation_clearance_pressure_level')}`, "
+                f"raw hazard `{last.get('geometry_foundation_raw_hazard_pressure_level')}`, "
                 f"active threats `{last.get('active_threat_count')}`, raw snakes `{last.get('raw_snake_count')}`, "
                 f"visible snakes `{last.get('visible_snake_count')}`, selected bucket "
                 f"`{last.get('geometry_foundation_selected_escape_bucket')}`, "
@@ -328,6 +336,11 @@ def make_report(summaries: list[RecordingSummary]) -> str:
         m = summary.metrics
         lines.append(
             f"- `{summary.path.name}`: raw snakes avg/final {fmt(m['raw_snakes']['avg'])}/{fmt(m['raw_snakes']['final'])}, "
+            f"raw hazard pressure [{compact_counter(m['raw_hazard_pressure'])}], "
+            f"raw active/override/danger frames {m['raw_hazard_active_frames']}/"
+            f"{m['raw_hazard_overrode_model_safe_frames']}/{m['model_safe_but_raw_danger_frames']}, "
+            f"raw effective min/final {fmt(m['raw_hazard_effective_clearance']['min'])}/"
+            f"{fmt(m['raw_hazard_effective_clearance']['final'])}, "
             f"visible avg/final {fmt(m['visible_snakes']['avg'])}/{fmt(m['visible_snakes']['final'])}, "
             f"active threats avg/final {fmt(m['active_threats']['avg'])}/{fmt(m['active_threats']['final'])}, "
             f"nearest perceived body min/final {fmt(m['nearest_perceived_body']['min'])}/{fmt(m['nearest_perceived_body']['final'])}, "
@@ -354,11 +367,13 @@ def make_report(summaries: list[RecordingSummary]) -> str:
     inactive = classes.get("perception_present_threat_inactive", 0)
     raw_missing = classes.get("raw_missing_death", 0)
     raw_empty = classes.get("raw_present_perception_empty", 0)
+    model_safe = classes.get("model_safe_death", 0)
     lines.extend([
         f"| runtime extraction | {'fail' if raw_missing else 'unknown'} | raw-missing deaths: {raw_missing}; newest diagnostics present only in latest runs. |",
         f"| bridge normalization | {'fail' if raw_empty else 'pass'} | raw-present/perception-empty deaths: {raw_empty}. |",
         f"| perception filtering | {'fail' if raw_empty else 'unknown'} | perceived body/head distances absent only when raw-visible gaps dominate. |",
         f"| threat activation | {'fail' if inactive else 'unknown'} | perception-present-threat-zero deaths: {inactive}. |",
+        f"| raw hazard authority | {'fail' if model_safe or raw_empty or raw_missing else 'unknown'} | model-safe deaths: {model_safe}; raw-present/perception-empty: {raw_empty}; raw-missing: {raw_missing}. |",
         f"| candidate generation | {'unknown' if not controller_bad else 'fail'} | controller-bad deaths: {controller_bad}. |",
         f"| scoring/selection | {'fail' if controller_bad else 'unknown'} | deaths under danger/collision or active threats with flat/worsening choices. |",
         "| action serialization | unknown | Recordings do not directly prove browser command application failure. |",
@@ -368,7 +383,10 @@ def make_report(summaries: list[RecordingSummary]) -> str:
     actionable = classes.copy()
     for non_actionable in ("start_screen_session_end", "disconnect_or_shutdown", "recording_only_issue", "unknown"):
         actionable.pop(non_actionable, None)
-    chosen = actionable.most_common(1)[0][0] if actionable else "unknown"
+    if classes.get("model_safe_death", 0) or classes.get("raw_present_perception_empty", 0) or classes.get("raw_missing_death", 0):
+        chosen = "model_safe_death"
+    else:
+        chosen = actionable.most_common(1)[0][0] if actionable else "unknown"
     if chosen == "controller_bad_selection":
         chosen_text = (
             "Fix geometry foundation pressure selection: live death frames show "
@@ -377,12 +395,25 @@ def make_report(summaries: list[RecordingSummary]) -> str:
             "The patch should promote a reachable pressure candidate after normal ranking/flip suppression "
             "when the selected candidate is still unreachable and the reachable alternative is not materially worse."
         )
+    elif chosen == "model_safe_death":
+        chosen_text = (
+            "Install fail-closed raw hazard authority: use raw browser enemy head/body clearances "
+            "as stricter effective clearances when the filtered world model says safe, expose "
+            "`geometry_foundation_model_safe_but_raw_danger`, and damp food intent instead of "
+            "boosting when raw visibility is missing or raw danger is present."
+        )
     elif chosen == "perception_present_threat_inactive":
         chosen_text = "Fix threat activation: perceived enemies are present near death but active threat count remains zero."
     elif chosen == "raw_present_perception_empty":
-        chosen_text = "Fix bridge/perception transfer: raw enemies are present near death but disappear before perception."
+        chosen_text = (
+            "Install fail-closed raw hazard authority: raw enemies are present near death but disappear "
+            "before perception, so raw browser head/body clearances must override model-safe scoring."
+        )
     elif chosen == "raw_missing_death":
-        chosen_text = "Fix runtime extraction: raw enemies are missing immediately before browser-reported death."
+        chosen_text = (
+            "Mark raw visibility uncertainty fail-closed: raw enemies are missing immediately before "
+            "browser-reported death, so do not boost or chase food until raw visibility returns."
+        )
     else:
         chosen_text = "No single actionable class dominates; collect a newer diagnostic recording before behavior changes."
     lines.extend([

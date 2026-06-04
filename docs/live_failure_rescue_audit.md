@@ -1,7 +1,7 @@
 # Live Failure Rescue Audit
 
 - Branch: `experiment/mixed-v0.26-control-strategy-boost`
-- HEAD: `5db5f77 telemetry: add death mismatch visibility diagnostics`
+- HEAD: `d0c26be controller: prefer reachable candidates under pressure`
 - Recordings analyzed: 50
 
 ## Recording Table
@@ -70,24 +70,24 @@
 
 ### start_screen_session_end
 
-- `20260603T215030Z_bot_control_recording.jsonl`: pressure `safe`, active threats `0`, raw snakes `9`, visible snakes `9`, selected bucket `flat`, effective total `123.90`, min perceived body `-`.
-- `20260603T011550Z_bot_control_recording.jsonl`: pressure `safe`, active threats `0`, raw snakes `4`, visible snakes `4`, selected bucket `flat`, effective total `588.17`, min perceived body `-`.
-- `20260603T010521Z_bot_control_recording_8.jsonl`: pressure `safe`, active threats `0`, raw snakes `1`, visible snakes `1`, selected bucket `improving`, effective total `928.67`, min perceived body `-`.
-- `20260603T010521Z_bot_control_recording_7.jsonl`: pressure `safe`, active threats `0`, raw snakes `1`, visible snakes `1`, selected bucket `improving`, effective total `925.27`, min perceived body `-`.
+- `20260603T215030Z_bot_control_recording.jsonl`: pressure `safe`, raw hazard `None`, active threats `0`, raw snakes `9`, visible snakes `9`, selected bucket `flat`, effective total `123.90`, min perceived body `-`.
+- `20260603T011550Z_bot_control_recording.jsonl`: pressure `safe`, raw hazard `None`, active threats `0`, raw snakes `4`, visible snakes `4`, selected bucket `flat`, effective total `588.17`, min perceived body `-`.
+- `20260603T010521Z_bot_control_recording_8.jsonl`: pressure `safe`, raw hazard `None`, active threats `0`, raw snakes `1`, visible snakes `1`, selected bucket `improving`, effective total `928.67`, min perceived body `-`.
+- `20260603T010521Z_bot_control_recording_7.jsonl`: pressure `safe`, raw hazard `None`, active threats `0`, raw snakes `1`, visible snakes `1`, selected bucket `improving`, effective total `925.27`, min perceived body `-`.
 
 ### controller_bad_selection
 
-- `20260604T005403Z_bot_control_recording.jsonl`: pressure `collision`, active threats `1`, raw snakes `7`, visible snakes `7`, selected bucket `worsening`, effective total `-50.26`, min perceived body `5.30`.
-- `20260603T002336Z_bot_control_recording_9.jsonl`: pressure `collision`, active threats `2`, raw snakes `9`, visible snakes `9`, selected bucket `worsening`, effective total `-52.27`, min perceived body `-`.
-- `20260602T233201Z_bot_control_recording_9.jsonl`: pressure `collision`, active threats `1`, raw snakes `4`, visible snakes `4`, selected bucket `worsening`, effective total `-30.72`, min perceived body `-`.
-- `20260603T002249Z_bot_control_recording_3.jsonl`: pressure `collision`, active threats `1`, raw snakes `7`, visible snakes `7`, selected bucket `worsening`, effective total `-45.65`, min perceived body `-`.
+- `20260604T005403Z_bot_control_recording.jsonl`: pressure `collision`, raw hazard `None`, active threats `1`, raw snakes `7`, visible snakes `7`, selected bucket `worsening`, effective total `-50.26`, min perceived body `5.30`.
+- `20260603T002336Z_bot_control_recording_9.jsonl`: pressure `collision`, raw hazard `None`, active threats `2`, raw snakes `9`, visible snakes `9`, selected bucket `worsening`, effective total `-52.27`, min perceived body `-`.
+- `20260602T233201Z_bot_control_recording_9.jsonl`: pressure `collision`, raw hazard `None`, active threats `1`, raw snakes `4`, visible snakes `4`, selected bucket `worsening`, effective total `-30.72`, min perceived body `-`.
+- `20260603T002249Z_bot_control_recording_3.jsonl`: pressure `collision`, raw hazard `None`, active threats `1`, raw snakes `7`, visible snakes `7`, selected bucket `worsening`, effective total `-45.65`, min perceived body `-`.
 
 ### unknown
 
-- `20260602T171308Z_bot_control_recording.jsonl`: pressure `safe`, active threats `1`, raw snakes `9`, visible snakes `9`, selected bucket `flat`, effective total `86.59`, min perceived body `-`.
-- `20260603T202531Z_bot_control_recording.jsonl`: pressure `None`, active threats `None`, raw snakes `3`, visible snakes `None`, selected bucket `None`, effective total `-`, min perceived body `-`.
-- `20260602T010316Z_bot_control_recording.jsonl`: pressure `safe`, active threats `0`, raw snakes `5`, visible snakes `4`, selected bucket `worsening`, effective total `571.90`, min perceived body `-`.
-- `20260601T222406Z_bot_control_recording.jsonl`: pressure `danger`, active threats `1`, raw snakes `3`, visible snakes `3`, selected bucket `None`, effective total `5.81`, min perceived body `-`.
+- `20260602T171308Z_bot_control_recording.jsonl`: pressure `safe`, raw hazard `None`, active threats `1`, raw snakes `9`, visible snakes `9`, selected bucket `flat`, effective total `86.59`, min perceived body `-`.
+- `20260603T202531Z_bot_control_recording.jsonl`: pressure `None`, raw hazard `None`, active threats `None`, raw snakes `3`, visible snakes `None`, selected bucket `None`, effective total `-`, min perceived body `-`.
+- `20260602T010316Z_bot_control_recording.jsonl`: pressure `safe`, raw hazard `None`, active threats `0`, raw snakes `5`, visible snakes `4`, selected bucket `worsening`, effective total `571.90`, min perceived body `-`.
+- `20260601T222406Z_bot_control_recording.jsonl`: pressure `danger`, raw hazard `None`, active threats `1`, raw snakes `3`, visible snakes `3`, selected bucket `None`, effective total `5.81`, min perceived body `-`.
 
 ## Controller Behavior Metrics
 
@@ -114,26 +114,26 @@
 
 ## World Model Metrics
 
-- `20260604T005403Z_bot_control_recording.jsonl`: raw snakes avg/final 6.55/7.00, visible avg/final 6.45/7.00, active threats avg/final 0.22/1.00, nearest perceived body min/final 5.30/30.70, perception-present-threat-zero frames 478.
-- `20260603T215030Z_bot_control_recording.jsonl`: raw snakes avg/final 6.58/9.00, visible avg/final 6.46/9.00, active threats avg/final 0.04/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 514.
-- `20260603T201646Z_bot_control_recording.jsonl`: raw snakes avg/final 1.70/1.00, visible avg/final 1.70/1.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 693.
-- `20260603T011550Z_bot_control_recording.jsonl`: raw snakes avg/final 2.12/4.00, visible avg/final 2.09/4.00, active threats avg/final 0.06/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1036.
-- `20260603T002336Z_bot_control_recording_9.jsonl`: raw snakes avg/final 8.94/9.00, visible avg/final 8.92/9.00, active threats avg/final 0.13/2.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 573.
-- `20260602T233201Z_bot_control_recording_9.jsonl`: raw snakes avg/final 4.11/4.00, visible avg/final 4.09/4.00, active threats avg/final 0.39/1.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 347.
-- `20260602T171308Z_bot_control_recording.jsonl`: raw snakes avg/final 6.20/9.00, visible avg/final 5.95/9.00, active threats avg/final 0.10/1.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1323.
-- `20260603T202531Z_bot_control_recording.jsonl`: raw snakes avg/final 1.88/3.00, visible avg/final 1.81/3.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 218.
-- `20260603T010521Z_bot_control_recording_9.jsonl`: raw snakes avg/final 0.83/1.00, visible avg/final 0.83/1.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1294.
-- `20260603T010521Z_bot_control_recording_8.jsonl`: raw snakes avg/final 1.00/1.00, visible avg/final 1.00/1.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
-- `20260603T010521Z_bot_control_recording_7.jsonl`: raw snakes avg/final 1.00/1.00, visible avg/final 1.00/1.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
-- `20260603T010521Z_bot_control_recording_6.jsonl`: raw snakes avg/final 1.00/1.00, visible avg/final 1.00/1.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
-- `20260603T010521Z_bot_control_recording_5.jsonl`: raw snakes avg/final 1.00/1.00, visible avg/final 1.00/1.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
-- `20260603T010521Z_bot_control_recording_4.jsonl`: raw snakes avg/final 1.00/1.00, visible avg/final 1.00/1.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
-- `20260603T010521Z_bot_control_recording_3.jsonl`: raw snakes avg/final 1.00/1.00, visible avg/final 1.00/1.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
-- `20260603T010521Z_bot_control_recording_2.jsonl`: raw snakes avg/final 1.00/1.00, visible avg/final 1.00/1.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
-- `20260603T010521Z_bot_control_recording.jsonl`: raw snakes avg/final 1.00/1.00, visible avg/final 1.00/1.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
-- `20260603T002336Z_bot_control_recording_8.jsonl`: raw snakes avg/final 3.00/3.00, visible avg/final 3.00/3.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
-- `20260603T002336Z_bot_control_recording_7.jsonl`: raw snakes avg/final 3.00/3.00, visible avg/final 3.00/3.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
-- `20260603T002336Z_bot_control_recording_6.jsonl`: raw snakes avg/final 3.00/3.00, visible avg/final 3.00/3.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
+- `20260604T005403Z_bot_control_recording.jsonl`: raw snakes avg/final 6.55/7.00, raw hazard pressure [-], raw active/override/danger frames 0/0/0, raw effective min/final -/-, visible avg/final 6.45/7.00, active threats avg/final 0.22/1.00, nearest perceived body min/final 5.30/30.70, perception-present-threat-zero frames 478.
+- `20260603T215030Z_bot_control_recording.jsonl`: raw snakes avg/final 6.58/9.00, raw hazard pressure [-], raw active/override/danger frames 0/0/0, raw effective min/final -/-, visible avg/final 6.46/9.00, active threats avg/final 0.04/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 514.
+- `20260603T201646Z_bot_control_recording.jsonl`: raw snakes avg/final 1.70/1.00, raw hazard pressure [-], raw active/override/danger frames 0/0/0, raw effective min/final -/-, visible avg/final 1.70/1.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 693.
+- `20260603T011550Z_bot_control_recording.jsonl`: raw snakes avg/final 2.12/4.00, raw hazard pressure [-], raw active/override/danger frames 0/0/0, raw effective min/final -/-, visible avg/final 2.09/4.00, active threats avg/final 0.06/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1036.
+- `20260603T002336Z_bot_control_recording_9.jsonl`: raw snakes avg/final 8.94/9.00, raw hazard pressure [-], raw active/override/danger frames 0/0/0, raw effective min/final -/-, visible avg/final 8.92/9.00, active threats avg/final 0.13/2.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 573.
+- `20260602T233201Z_bot_control_recording_9.jsonl`: raw snakes avg/final 4.11/4.00, raw hazard pressure [-], raw active/override/danger frames 0/0/0, raw effective min/final -/-, visible avg/final 4.09/4.00, active threats avg/final 0.39/1.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 347.
+- `20260602T171308Z_bot_control_recording.jsonl`: raw snakes avg/final 6.20/9.00, raw hazard pressure [-], raw active/override/danger frames 0/0/0, raw effective min/final -/-, visible avg/final 5.95/9.00, active threats avg/final 0.10/1.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1323.
+- `20260603T202531Z_bot_control_recording.jsonl`: raw snakes avg/final 1.88/3.00, raw hazard pressure [-], raw active/override/danger frames 0/0/0, raw effective min/final -/-, visible avg/final 1.81/3.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 218.
+- `20260603T010521Z_bot_control_recording_9.jsonl`: raw snakes avg/final 0.83/1.00, raw hazard pressure [-], raw active/override/danger frames 0/0/0, raw effective min/final -/-, visible avg/final 0.83/1.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1294.
+- `20260603T010521Z_bot_control_recording_8.jsonl`: raw snakes avg/final 1.00/1.00, raw hazard pressure [-], raw active/override/danger frames 0/0/0, raw effective min/final -/-, visible avg/final 1.00/1.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
+- `20260603T010521Z_bot_control_recording_7.jsonl`: raw snakes avg/final 1.00/1.00, raw hazard pressure [-], raw active/override/danger frames 0/0/0, raw effective min/final -/-, visible avg/final 1.00/1.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
+- `20260603T010521Z_bot_control_recording_6.jsonl`: raw snakes avg/final 1.00/1.00, raw hazard pressure [-], raw active/override/danger frames 0/0/0, raw effective min/final -/-, visible avg/final 1.00/1.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
+- `20260603T010521Z_bot_control_recording_5.jsonl`: raw snakes avg/final 1.00/1.00, raw hazard pressure [-], raw active/override/danger frames 0/0/0, raw effective min/final -/-, visible avg/final 1.00/1.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
+- `20260603T010521Z_bot_control_recording_4.jsonl`: raw snakes avg/final 1.00/1.00, raw hazard pressure [-], raw active/override/danger frames 0/0/0, raw effective min/final -/-, visible avg/final 1.00/1.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
+- `20260603T010521Z_bot_control_recording_3.jsonl`: raw snakes avg/final 1.00/1.00, raw hazard pressure [-], raw active/override/danger frames 0/0/0, raw effective min/final -/-, visible avg/final 1.00/1.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
+- `20260603T010521Z_bot_control_recording_2.jsonl`: raw snakes avg/final 1.00/1.00, raw hazard pressure [-], raw active/override/danger frames 0/0/0, raw effective min/final -/-, visible avg/final 1.00/1.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
+- `20260603T010521Z_bot_control_recording.jsonl`: raw snakes avg/final 1.00/1.00, raw hazard pressure [-], raw active/override/danger frames 0/0/0, raw effective min/final -/-, visible avg/final 1.00/1.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
+- `20260603T002336Z_bot_control_recording_8.jsonl`: raw snakes avg/final 3.00/3.00, raw hazard pressure [-], raw active/override/danger frames 0/0/0, raw effective min/final -/-, visible avg/final 3.00/3.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
+- `20260603T002336Z_bot_control_recording_7.jsonl`: raw snakes avg/final 3.00/3.00, raw hazard pressure [-], raw active/override/danger frames 0/0/0, raw effective min/final -/-, visible avg/final 3.00/3.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
+- `20260603T002336Z_bot_control_recording_6.jsonl`: raw snakes avg/final 3.00/3.00, raw hazard pressure [-], raw active/override/danger frames 0/0/0, raw effective min/final -/-, visible avg/final 3.00/3.00, active threats avg/final 0.00/0.00, nearest perceived body min/final -/-, perception-present-threat-zero frames 1.
 
 ## Render And Turn Diagnostics
 
@@ -166,6 +166,7 @@
 | bridge normalization | pass | raw-present/perception-empty deaths: 0. |
 | perception filtering | unknown | perceived body/head distances absent only when raw-visible gaps dominate. |
 | threat activation | unknown | perception-present-threat-zero deaths: 0. |
+| raw hazard authority | fail | model-safe deaths: 2; raw-present/perception-empty: 0; raw-missing: 0. |
 | candidate generation | fail | controller-bad deaths: 9. |
 | scoring/selection | fail | deaths under danger/collision or active threats with flat/worsening choices. |
 | action serialization | unknown | Recordings do not directly prove browser command application failure. |
@@ -174,7 +175,7 @@
 
 ## Recommended Fix Chosen
 
-Fix geometry foundation pressure selection: live death frames show collision/danger pressure with raw and visible enemies present, active threats nonzero, reachable candidates available, but the selected candidate remains worsening or unreachable. The patch should promote a reachable pressure candidate after normal ranking/flip suppression when the selected candidate is still unreachable and the reachable alternative is not materially worse.
+Install fail-closed raw hazard authority: use raw browser enemy head/body clearances as stricter effective clearances when the filtered world model says safe, expose `geometry_foundation_model_safe_but_raw_danger`, and damp food intent instead of boosting when raw visibility is missing or raw danger is present.
 
 ## Rejected For This Patch
 
