@@ -532,17 +532,55 @@
         const loginVisible = elementLooksVisible(login);
         const playVisible = elementLooksVisible(playHolder);
         const lastScoreVisible = elementLooksVisible(lastScore);
+        const playOrLastScoreVisible = playVisible || lastScoreVisible;
         return {
             login_visible: loginVisible,
             play_visible: playVisible,
             lastscore_visible: lastScoreVisible,
             start_screen_visible: loginVisible || playVisible || lastScoreVisible,
+            browser_ui_login_visible: loginVisible,
+            browser_ui_play_visible: playVisible,
+            browser_ui_lastscore_visible: lastScoreVisible,
+            browser_ui_start_screen_visible: loginVisible || playVisible || lastScoreVisible,
+            browser_ui_play_or_lastscore_visible: playOrLastScoreVisible,
         };
     }
 
     function browserGameSessionFacts() {
         const player = window.slither || null;
+        const slitherRender = player ? snakeRenderDiagnostics(player) : {};
+        const slitherSct = player ? finiteNumberOrNull(player.sct) : null;
+        const slitherMass = slitherSct === null ? null : slitherSct * 15;
+        const gameTime = finiteNumberOrNull(window.gtime);
+        const frameTime = finiteNumberOrNull(window.fpsls);
+        const lastUpdateTime = finiteNumberOrNull(window.ltm);
         return {
+            browser_game_time: gameTime,
+            browser_game_frame_time: frameTime,
+            browser_game_last_update_time: lastUpdateTime,
+            browser_game_connected: typeof window.connected === 'boolean' ? window.connected : null,
+            browser_game_socket_ready_state: (
+                window.ws && typeof window.ws.readyState === 'number'
+            ) ? window.ws.readyState : null,
+            browser_game_want_play: typeof window.want_play === 'boolean' ? window.want_play : null,
+            browser_game_dead_mtm: finiteNumberOrNull(window.dead_mtm),
+            browser_game_dead_mtm_active: typeof window.dead_mtm === 'number' ? window.dead_mtm >= 0 : null,
+            browser_slither_exists: !!player,
+            browser_slither_id: player && player.id !== undefined ? player.id : null,
+            browser_slither_x: player ? finiteNumberOrNull(player.xx) : null,
+            browser_slither_y: player ? finiteNumberOrNull(player.yy) : null,
+            browser_slither_render_x: player ? slitherRender.render_x : null,
+            browser_slither_render_y: player ? slitherRender.render_y : null,
+            browser_slither_mass: slitherMass,
+            browser_slither_alive_amt: player ? finiteNumberOrNull(player.alive_amt) : null,
+            browser_slither_dead_amt: player ? finiteNumberOrNull(player.dead_amt) : null,
+            browser_slither_dir: player ? finiteNumberOrNull(player.dir) : null,
+            browser_slither_ang: player ? finiteNumberOrNull(player.ang) : null,
+            browser_slither_wang: player ? finiteNumberOrNull(player.wang) : null,
+            browser_slither_sp: player ? finiteNumberOrNull(player.sp) : null,
+            browser_slither_tsp: player ? finiteNumberOrNull(player.tsp) : null,
+            browser_slither_ehang: player ? slitherRender.ehang : null,
+            browser_slither_wehang: player ? slitherRender.wehang : null,
             game_connected: typeof window.connected === 'boolean' ? window.connected : null,
             game_want_play: typeof window.want_play === 'boolean' ? window.want_play : null,
             game_dead_mtm: finiteNumberOrNull(window.dead_mtm),
@@ -588,6 +626,35 @@
             login_visible: startScreen.login_visible,
             play_visible: startScreen.play_visible,
             lastscore_visible: startScreen.lastscore_visible,
+            browser_ui_login_visible: startScreen.browser_ui_login_visible,
+            browser_ui_play_visible: startScreen.browser_ui_play_visible,
+            browser_ui_lastscore_visible: startScreen.browser_ui_lastscore_visible,
+            browser_ui_start_screen_visible: startScreen.browser_ui_start_screen_visible,
+            browser_ui_play_or_lastscore_visible: startScreen.browser_ui_play_or_lastscore_visible,
+            browser_game_time: gameSession.browser_game_time,
+            browser_game_frame_time: gameSession.browser_game_frame_time,
+            browser_game_last_update_time: gameSession.browser_game_last_update_time,
+            browser_game_connected: gameSession.browser_game_connected,
+            browser_game_socket_ready_state: gameSession.browser_game_socket_ready_state,
+            browser_game_want_play: gameSession.browser_game_want_play,
+            browser_game_dead_mtm: gameSession.browser_game_dead_mtm,
+            browser_game_dead_mtm_active: gameSession.browser_game_dead_mtm_active,
+            browser_slither_exists: gameSession.browser_slither_exists,
+            browser_slither_id: gameSession.browser_slither_id,
+            browser_slither_x: gameSession.browser_slither_x,
+            browser_slither_y: gameSession.browser_slither_y,
+            browser_slither_render_x: gameSession.browser_slither_render_x,
+            browser_slither_render_y: gameSession.browser_slither_render_y,
+            browser_slither_mass: gameSession.browser_slither_mass,
+            browser_slither_alive_amt: gameSession.browser_slither_alive_amt,
+            browser_slither_dead_amt: gameSession.browser_slither_dead_amt,
+            browser_slither_dir: gameSession.browser_slither_dir,
+            browser_slither_ang: gameSession.browser_slither_ang,
+            browser_slither_wang: gameSession.browser_slither_wang,
+            browser_slither_sp: gameSession.browser_slither_sp,
+            browser_slither_tsp: gameSession.browser_slither_tsp,
+            browser_slither_ehang: gameSession.browser_slither_ehang,
+            browser_slither_wehang: gameSession.browser_slither_wehang,
             game_connected: gameSession.game_connected,
             game_want_play: gameSession.game_want_play,
             game_dead_mtm: gameSession.game_dead_mtm,

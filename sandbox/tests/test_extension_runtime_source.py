@@ -145,6 +145,40 @@ def test_player_payload_includes_liveness_flags():
     assert "start_screen_visible: startScreen.start_screen_visible" in source
 
 
+def test_runtime_emits_stronger_slither_lifecycle_fields_with_null_fallbacks():
+    source = _source()
+
+    assert "browser_game_time: gameTime" in source
+    assert "browser_game_frame_time: frameTime" in source
+    assert "browser_game_last_update_time: lastUpdateTime" in source
+    assert "browser_game_connected: typeof window.connected === 'boolean' ? window.connected : null" in source
+    assert "browser_game_socket_ready_state" in source
+    assert "browser_game_want_play: typeof window.want_play === 'boolean' ? window.want_play : null" in source
+    assert "browser_game_dead_mtm: finiteNumberOrNull(window.dead_mtm)" in source
+    assert "browser_game_dead_mtm_active: typeof window.dead_mtm === 'number' ? window.dead_mtm >= 0 : null" in source
+    assert "browser_slither_exists: !!player" in source
+    assert "browser_slither_id: player && player.id !== undefined ? player.id : null" in source
+    assert "browser_slither_x: player ? finiteNumberOrNull(player.xx) : null" in source
+    assert "browser_slither_y: player ? finiteNumberOrNull(player.yy) : null" in source
+    assert "browser_slither_render_x: player ? slitherRender.render_x : null" in source
+    assert "browser_slither_render_y: player ? slitherRender.render_y : null" in source
+    assert "browser_slither_mass: slitherMass" in source
+    assert "browser_slither_alive_amt: player ? finiteNumberOrNull(player.alive_amt) : null" in source
+    assert "browser_slither_dead_amt: player ? finiteNumberOrNull(player.dead_amt) : null" in source
+    assert "browser_slither_dir: player ? finiteNumberOrNull(player.dir) : null" in source
+    assert "browser_slither_ang: player ? finiteNumberOrNull(player.ang) : null" in source
+    assert "browser_slither_wang: player ? finiteNumberOrNull(player.wang) : null" in source
+    assert "browser_slither_sp: player ? finiteNumberOrNull(player.sp) : null" in source
+    assert "browser_slither_tsp: player ? finiteNumberOrNull(player.tsp) : null" in source
+    assert "browser_slither_ehang: player ? slitherRender.ehang : null" in source
+    assert "browser_slither_wehang: player ? slitherRender.wehang : null" in source
+    assert "browser_ui_start_screen_visible: loginVisible || playVisible || lastScoreVisible" in source
+    assert "browser_ui_play_visible: playVisible" in source
+    assert "browser_ui_login_visible: loginVisible" in source
+    assert "browser_ui_lastscore_visible: lastScoreVisible" in source
+    assert "browser_ui_play_or_lastscore_visible: playOrLastScoreVisible" in source
+
+
 def test_runtime_packets_include_explicit_session_facts():
     source = _source()
 
@@ -193,6 +227,8 @@ def test_runtime_packets_still_include_liveness_death_fields():
 
     assert "game_dead_mtm: finiteNumberOrNull(window.dead_mtm)" in source
     assert "game_dead_mtm_active: typeof window.dead_mtm === 'number' ? window.dead_mtm >= 0 : null" in source
+    assert "browser_game_dead_mtm: finiteNumberOrNull(window.dead_mtm)" in source
+    assert "browser_game_dead_mtm_active: typeof window.dead_mtm === 'number' ? window.dead_mtm >= 0 : null" in source
     assert "playing: typeof window.playing === 'boolean'" in source
     assert "alive: alive" in source
     assert "dead: player ? player.dead === true : null" in source

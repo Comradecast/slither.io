@@ -1,8 +1,54 @@
 # Live Failure Rescue Audit
 
 - Branch: `experiment/mixed-v0.26-control-strategy-boost`
-- HEAD: `d0c26be controller: prefer reachable candidates under pressure`
+- HEAD: `781da09 bridge: timeout stale start-screen suppression`
 - Recordings analyzed: 50
+
+## Prompt 3 Stale Playable Session Findings
+
+Inspected `20260604T015403Z_bot_control_recording.jsonl`,
+`20260604T013054Z_bot_control_recording.jsonl`, and
+`20260604T005403Z_bot_control_recording.jsonl`.
+
+`20260604T015403Z_bot_control_recording.jsonl` showed the new failure class:
+frames 1-17 carried a start-screen plus playable-snake contradiction that the
+bounded start-screen suppression correctly tolerated. From frame 18 through
+198, the contradiction cleared and the browser continued to report normal
+playable state: `browser_session_event_type = null`,
+`browser_start_screen_visible = false`, `browser_playing = true`,
+`browser_my_snake_present = true`, `browser_game_dead_mtm_active = false`,
+`browser_game_connected = true`, socket `readyState = 1`, same snake id, and
+the same extension connection id. Position continued changing across 197
+steps, so frozen position alone would not have caught it. Mass stayed flat at
+30, `slither_dead_amt` stayed 0, `slither_alive_amt` saturated to 1, and frame
+timestamps/records continued normally. Only after reload did the extension
+reconnect and emit a real start-screen terminal frame with `playing = false`,
+missing snake, disconnected game state, and stop reason `start_screen`.
+
+`20260604T013054Z_bot_control_recording.jsonl` was a long normal playable run
+until reload/start-screen finalization: positions changed, mass changed from 45
+to 120, `alive_amt` stayed 1, `dead_amt` stayed 0, connection stayed open, and
+the extension only reconnected on the terminal reload frame. This is important
+negative evidence: a null session event during normal play is not suspicious by
+itself.
+
+`20260604T005403Z_bot_control_recording.jsonl` reached a native death event.
+It also began with a short start-screen/playable contradiction and had a long
+flat-mass period before death, then finalized on `death_event` with
+`dead_mtm_active = true` and positive `slither_dead_amt`. This is the false-stop
+guardrail: start-screen suppression history plus unchanged mass must not stop a
+recording unless additional lifecycle evidence persists.
+
+Prompt 3 adds browser runtime lifecycle scalars for game time/update time,
+socket state, connection state, UI play/last-score visibility, slither object
+identity, position/render position, mass, alive/dead amounts, heading/speed, and
+render heading. The bridge adds a stale playable watchdog that can finalize with
+`stale_playable_session_timeout` after at least 60 suspicious watchdog frames
+and 3.0 seconds. The watchdog requires playable-looking frames plus lifecycle
+inconsistency; low motion, unchanged mass, safe pressure, sparse food, or quiet
+geometry do not stop recordings by themselves. Native death, `dead_mtm_active`,
+real start screen with missing/non-playable snake, extension disconnect, and
+bridge shutdown still finalize first. Manual recording behavior is unchanged.
 
 ## Recording Table
 

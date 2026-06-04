@@ -20,6 +20,9 @@ logging.getLogger("websockets.asyncio.server").setLevel(logging.CRITICAL)
 REQUIRED_RECORDING_PROTOCOL_VERSION = 2
 START_SCREEN_SUPPRESSION_MAX_FRAMES = 30
 START_SCREEN_SUPPRESSION_MAX_SECONDS = 2.0
+STALE_PLAYABLE_MIN_FRAMES = 60
+STALE_PLAYABLE_MIN_SECONDS = 3.0
+STALE_PLAYABLE_SCORE_THRESHOLD = 3
 AUTO_RECORDING_EXTENSION_DISCONNECTED_LOG_PREFIX = (
     "Auto recording hard stop detected: reason=extension_disconnected"
 )
@@ -103,6 +106,25 @@ def create_runtime_state() -> dict[str, object]:
         "recording_start_screen_suppressed_elapsed": None,
         "recording_start_screen_stale_timeout_active": False,
         "recording_start_screen_stale_timeout_reason": None,
+        "recording_playable_frame_count": 0,
+        "recording_last_mass": None,
+        "recording_mass_unchanged_frames": 0,
+        "recording_last_position": None,
+        "recording_position_change_distance": None,
+        "recording_low_motion_frames": 0,
+        "recording_last_browser_game_time": None,
+        "recording_game_time_stale_frames": 0,
+        "recording_last_slither_alive_amt": None,
+        "recording_last_slither_dead_amt": None,
+        "recording_lifecycle_uncertain_frames": 0,
+        "recording_stale_playable_watchdog_active": False,
+        "recording_stale_playable_score": 0,
+        "recording_stale_playable_reason": None,
+        "recording_stale_playable_first_timestamp": None,
+        "recording_stale_playable_last_timestamp": None,
+        "recording_stale_playable_frame_count": 0,
+        "recording_stale_playable_elapsed": None,
+        "recording_stale_playable_timeout_active": False,
         "recording_previous_active_compact": None,
         "behavior_mode": "normal",
         "active_client_id": None,
@@ -383,6 +405,7 @@ def start_recording_session(
     runtime_state["recording_snake_id"] = None
     runtime_state["recording_previous_active_compact"] = None
     reset_start_screen_suppression(runtime_state)
+    reset_stale_playable_watchdog(runtime_state)
     recording_path.touch(exist_ok=True)
     if recording_source != "auto":
         print(f"Started session recording: {recording_path}")
@@ -876,16 +899,70 @@ def browser_liveness_diagnostics(data: dict[str, object]) -> dict[str, object]:
         "browser_login_visible": _bool_or_none(data.get("login_visible")),
         "browser_play_visible": _bool_or_none(data.get("play_visible")),
         "browser_lastscore_visible": _bool_or_none(data.get("lastscore_visible")),
-        "browser_game_connected": _bool_or_none(data.get("game_connected")),
+        "browser_game_connected": _first_not_none(
+            _bool_or_none(data.get("browser_game_connected")),
+            _bool_or_none(data.get("game_connected")),
+        ),
+        "browser_game_time": _first_not_none(data.get("browser_game_time"), data.get("game_time")),
+        "browser_game_frame_time": _first_not_none(
+            data.get("browser_game_frame_time"),
+            data.get("game_frame_time"),
+        ),
+        "browser_game_last_update_time": _first_not_none(
+            data.get("browser_game_last_update_time"),
+            data.get("game_last_update_time"),
+        ),
         "browser_game_want_play": _bool_or_none(data.get("game_want_play")),
         "browser_game_dead_mtm": data.get("game_dead_mtm"),
         "browser_game_dead_mtm_active": _bool_or_none(data.get("game_dead_mtm_active")),
         "browser_game_login_fr": data.get("game_login_fr"),
         "browser_game_login_iv": data.get("game_login_iv"),
         "browser_game_lb_fr": data.get("game_lb_fr"),
-        "browser_game_socket_ready_state": data.get("game_socket_ready_state"),
-        "browser_slither_dead_amt": data.get("slither_dead_amt"),
-        "browser_slither_alive_amt": data.get("slither_alive_amt"),
+        "browser_game_socket_ready_state": _first_not_none(
+            data.get("browser_game_socket_ready_state"),
+            data.get("game_socket_ready_state"),
+        ),
+        "browser_ui_start_screen_visible": _first_not_none(
+            _bool_or_none(data.get("browser_ui_start_screen_visible")),
+            _bool_or_none(data.get("start_screen_visible")),
+        ),
+        "browser_ui_play_visible": _first_not_none(
+            _bool_or_none(data.get("browser_ui_play_visible")),
+            _bool_or_none(data.get("play_visible")),
+        ),
+        "browser_ui_login_visible": _first_not_none(
+            _bool_or_none(data.get("browser_ui_login_visible")),
+            _bool_or_none(data.get("login_visible")),
+        ),
+        "browser_ui_lastscore_visible": _first_not_none(
+            _bool_or_none(data.get("browser_ui_lastscore_visible")),
+            _bool_or_none(data.get("lastscore_visible")),
+        ),
+        "browser_ui_play_or_lastscore_visible": _bool_or_none(
+            data.get("browser_ui_play_or_lastscore_visible")
+        ),
+        "browser_slither_exists": _bool_or_none(data.get("browser_slither_exists")),
+        "browser_slither_id": data.get("browser_slither_id"),
+        "browser_slither_x": data.get("browser_slither_x"),
+        "browser_slither_y": data.get("browser_slither_y"),
+        "browser_slither_render_x": data.get("browser_slither_render_x"),
+        "browser_slither_render_y": data.get("browser_slither_render_y"),
+        "browser_slither_mass": data.get("browser_slither_mass"),
+        "browser_slither_dead_amt": _first_not_none(
+            data.get("browser_slither_dead_amt"),
+            data.get("slither_dead_amt"),
+        ),
+        "browser_slither_alive_amt": _first_not_none(
+            data.get("browser_slither_alive_amt"),
+            data.get("slither_alive_amt"),
+        ),
+        "browser_slither_dir": data.get("browser_slither_dir"),
+        "browser_slither_ang": data.get("browser_slither_ang"),
+        "browser_slither_wang": data.get("browser_slither_wang"),
+        "browser_slither_sp": data.get("browser_slither_sp"),
+        "browser_slither_tsp": data.get("browser_slither_tsp"),
+        "browser_slither_ehang": data.get("browser_slither_ehang"),
+        "browser_slither_wehang": data.get("browser_slither_wehang"),
         "extension_protocol_version": client_recording_protocol_version(data),
     }
 
@@ -1259,6 +1336,36 @@ def append_recording_record(
             "recording_start_screen_stale_timeout_reason": runtime_state.get(
                 "recording_start_screen_stale_timeout_reason"
             ),
+            "recording_stale_playable_watchdog_active": runtime_state.get(
+                "recording_stale_playable_watchdog_active"
+            ) is True,
+            "recording_stale_playable_score": runtime_state.get(
+                "recording_stale_playable_score"
+            ),
+            "recording_stale_playable_reason": runtime_state.get(
+                "recording_stale_playable_reason"
+            ),
+            "recording_stale_playable_frame_count": runtime_state.get(
+                "recording_stale_playable_frame_count"
+            ),
+            "recording_stale_playable_elapsed": runtime_state.get(
+                "recording_stale_playable_elapsed"
+            ),
+            "recording_stale_playable_timeout_active": runtime_state.get(
+                "recording_stale_playable_timeout_active"
+            ) is True,
+            "recording_mass_unchanged_frames": runtime_state.get(
+                "recording_mass_unchanged_frames"
+            ),
+            "recording_low_motion_frames": runtime_state.get(
+                "recording_low_motion_frames"
+            ),
+            "recording_game_time_stale_frames": runtime_state.get(
+                "recording_game_time_stale_frames"
+            ),
+            "recording_lifecycle_uncertain_frames": runtime_state.get(
+                "recording_lifecycle_uncertain_frames"
+            ),
             "extension_connection_id": runtime_state.get("active_client_id"),
             "extension_protocol_version": client_recording_protocol_version(raw_data),
         })
@@ -1299,6 +1406,7 @@ def finalize_recording_session(runtime_state: dict[str, object], *, reason: str)
     runtime_state["recording_start_screen_stop_suppression_reason"] = None
     runtime_state["recording_start_screen_suppression_log_count"] = 0
     reset_start_screen_suppression(runtime_state)
+    reset_stale_playable_watchdog(runtime_state)
     runtime_state["recording_previous_active_compact"] = None
     if result.get("source") == "bot_control" and session.get("recording_source") == "auto":
         print(
@@ -1373,6 +1481,20 @@ def recording_response_fields(runtime_state: dict[str, object]) -> dict[str, obj
         "recording_start_screen_stale_timeout_reason": runtime_state.get(
             "recording_start_screen_stale_timeout_reason"
         ),
+        "recording_stale_playable_watchdog_active": runtime_state.get(
+            "recording_stale_playable_watchdog_active"
+        ) is True,
+        "recording_stale_playable_score": runtime_state.get("recording_stale_playable_score"),
+        "recording_stale_playable_reason": runtime_state.get("recording_stale_playable_reason"),
+        "recording_stale_playable_frame_count": runtime_state.get(
+            "recording_stale_playable_frame_count"
+        ),
+        "recording_stale_playable_elapsed": runtime_state.get(
+            "recording_stale_playable_elapsed"
+        ),
+        "recording_stale_playable_timeout_active": runtime_state.get(
+            "recording_stale_playable_timeout_active"
+        ) is True,
     }
 
 
@@ -1412,6 +1534,13 @@ def auto_recording_stop_reason(runtime_state: dict[str, object], data: dict[str,
     if session_event_type == "death":
         reset_start_screen_suppression(runtime_state)
         return "death_event"
+    if (
+        data.get("game_dead_mtm_active") is True
+        or data.get("browser_game_dead_mtm_active") is True
+    ):
+        reset_start_screen_suppression(runtime_state)
+        reset_stale_playable_watchdog(runtime_state)
+        return "dead_mtm_active"
     if session_event_type == "start_screen" or data.get("start_screen_visible") is True:
         start_screen_reason = _auto_recording_start_screen_stop_reason(runtime_state, data)
         if start_screen_reason is not None:
@@ -1442,7 +1571,7 @@ def auto_recording_stop_reason(runtime_state: dict[str, object], data: dict[str,
     recording_snake_id = runtime_state.get("recording_snake_id")
     if recording_snake_id is not None and snake_id is not None and snake_id != recording_snake_id:
         return "snake_id_changed"
-    return None
+    return update_stale_playable_watchdog(runtime_state, data)
 
 
 def reset_start_screen_suppression(runtime_state: dict[str, object]) -> None:
@@ -1456,6 +1585,213 @@ def reset_start_screen_suppression(runtime_state: dict[str, object]) -> None:
     runtime_state["recording_start_screen_suppressed_elapsed"] = None
     runtime_state["recording_start_screen_stale_timeout_active"] = False
     runtime_state["recording_start_screen_stale_timeout_reason"] = None
+
+
+def reset_stale_playable_watchdog(runtime_state: dict[str, object]) -> None:
+    runtime_state["recording_playable_frame_count"] = 0
+    runtime_state["recording_last_mass"] = None
+    runtime_state["recording_mass_unchanged_frames"] = 0
+    runtime_state["recording_last_position"] = None
+    runtime_state["recording_position_change_distance"] = None
+    runtime_state["recording_low_motion_frames"] = 0
+    runtime_state["recording_last_browser_game_time"] = None
+    runtime_state["recording_game_time_stale_frames"] = 0
+    runtime_state["recording_last_slither_alive_amt"] = None
+    runtime_state["recording_last_slither_dead_amt"] = None
+    runtime_state["recording_lifecycle_uncertain_frames"] = 0
+    runtime_state["recording_stale_playable_watchdog_active"] = False
+    runtime_state["recording_stale_playable_score"] = 0
+    runtime_state["recording_stale_playable_reason"] = None
+    runtime_state["recording_stale_playable_first_timestamp"] = None
+    runtime_state["recording_stale_playable_last_timestamp"] = None
+    runtime_state["recording_stale_playable_frame_count"] = 0
+    runtime_state["recording_stale_playable_elapsed"] = None
+    runtime_state["recording_stale_playable_timeout_active"] = False
+
+
+def _number_from_data(data: dict[str, object], *keys: str) -> float | None:
+    for key in keys:
+        value = data.get(key)
+        if isinstance(value, (int, float)) and math.isfinite(float(value)):
+            return float(value)
+    return None
+
+
+def _bool_from_data(data: dict[str, object], *keys: str) -> bool | None:
+    for key in keys:
+        value = data.get(key)
+        if isinstance(value, bool):
+            return value
+    return None
+
+
+def _stale_playable_reason_parts(runtime_state: dict[str, object], data: dict[str, object]) -> list[str]:
+    reasons: list[str] = []
+    socket_state = _number_from_data(data, "browser_game_socket_ready_state", "game_socket_ready_state")
+    game_connected = _bool_from_data(data, "browser_game_connected", "game_connected")
+    play_or_lastscore_visible = _bool_from_data(
+        data,
+        "browser_ui_play_or_lastscore_visible",
+        "ui_play_or_lastscore_visible",
+    )
+    session_event_type = _first_not_none(
+        data.get("session_event_type"),
+        data.get("browser_session_event_type"),
+    )
+    dead_amt = _number_from_data(data, "browser_slither_dead_amt", "slither_dead_amt")
+    alive_amt = _number_from_data(data, "browser_slither_alive_amt", "slither_alive_amt")
+
+    if play_or_lastscore_visible is True:
+        reasons.append("play_or_lastscore_visible")
+    if socket_state is not None and socket_state >= 2:
+        reasons.append("socket_not_open")
+    if game_connected is False:
+        reasons.append("game_disconnected")
+    if dead_amt is not None and dead_amt > 0:
+        reasons.append("slither_dead_amt_positive")
+    if int(runtime_state.get("recording_game_time_stale_frames", 0)) > 0:
+        reasons.append("game_time_stale")
+    if int(runtime_state.get("recording_lifecycle_uncertain_frames", 0)) >= STALE_PLAYABLE_MIN_FRAMES:
+        reasons.append("lifecycle_uncertain")
+    if int(runtime_state.get("recording_mass_unchanged_frames", 0)) > 0:
+        reasons.append("mass_unchanged")
+    if int(runtime_state.get("recording_low_motion_frames", 0)) > 0:
+        reasons.append("low_motion")
+    if runtime_state.get("recording_start_screen_stop_suppressed") is True:
+        reasons.append("recent_start_screen_suppressed")
+    if session_event_type is None and runtime_state.get("recording_last_session_event_type") == "start_screen":
+        reasons.append("session_event_cleared_after_start_screen")
+    if alive_amt is not None and alive_amt < 1 and int(runtime_state.get("recording_playable_frame_count", 0)) > STALE_PLAYABLE_MIN_FRAMES:
+        reasons.append("slither_alive_amt_not_settled")
+    return reasons
+
+
+def update_stale_playable_watchdog(runtime_state: dict[str, object], data: dict[str, object]) -> str | None:
+    if not is_playable_snake_frame(data):
+        reset_stale_playable_watchdog(runtime_state)
+        return None
+
+    now = time.time()
+    runtime_state["recording_playable_frame_count"] = int(
+        runtime_state.get("recording_playable_frame_count", 0)
+    ) + 1
+
+    mass = _number_from_data(data, "browser_slither_mass")
+    snake_data = data.get("my_snake") if isinstance(data.get("my_snake"), dict) else None
+    if mass is None and isinstance(snake_data, dict):
+        mass = _number_from_data(snake_data, "mass")
+    last_mass = runtime_state.get("recording_last_mass")
+    if mass is not None and isinstance(last_mass, (int, float)) and abs(mass - float(last_mass)) < 1e-6:
+        runtime_state["recording_mass_unchanged_frames"] = int(
+            runtime_state.get("recording_mass_unchanged_frames", 0)
+        ) + 1
+    elif mass is not None:
+        runtime_state["recording_mass_unchanged_frames"] = 0
+    if mass is not None:
+        runtime_state["recording_last_mass"] = mass
+
+    x = _number_from_data(data, "browser_slither_x")
+    y = _number_from_data(data, "browser_slither_y")
+    if (x is None or y is None) and isinstance(snake_data, dict):
+        x = _number_from_data(snake_data, "x")
+        y = _number_from_data(snake_data, "y")
+    last_position = runtime_state.get("recording_last_position")
+    if x is not None and y is not None and isinstance(last_position, tuple) and len(last_position) == 2:
+        distance = math.hypot(x - float(last_position[0]), y - float(last_position[1]))
+        runtime_state["recording_position_change_distance"] = distance
+        if distance < 0.25:
+            runtime_state["recording_low_motion_frames"] = int(
+                runtime_state.get("recording_low_motion_frames", 0)
+            ) + 1
+        else:
+            runtime_state["recording_low_motion_frames"] = 0
+    elif x is not None and y is not None:
+        runtime_state["recording_position_change_distance"] = None
+    if x is not None and y is not None:
+        runtime_state["recording_last_position"] = (x, y)
+
+    game_time = _number_from_data(data, "browser_game_time", "game_time")
+    last_game_time = runtime_state.get("recording_last_browser_game_time")
+    if game_time is not None and isinstance(last_game_time, (int, float)):
+        if game_time <= float(last_game_time):
+            runtime_state["recording_game_time_stale_frames"] = int(
+                runtime_state.get("recording_game_time_stale_frames", 0)
+            ) + 1
+        else:
+            runtime_state["recording_game_time_stale_frames"] = 0
+    if game_time is not None:
+        runtime_state["recording_last_browser_game_time"] = game_time
+
+    alive_amt = _number_from_data(data, "browser_slither_alive_amt", "slither_alive_amt")
+    dead_amt = _number_from_data(data, "browser_slither_dead_amt", "slither_dead_amt")
+    runtime_state["recording_last_slither_alive_amt"] = alive_amt
+    runtime_state["recording_last_slither_dead_amt"] = dead_amt
+
+    session_event_type = _first_not_none(
+        data.get("session_event_type"),
+        data.get("browser_session_event_type"),
+    )
+    has_lifecycle = (
+        session_event_type is not None
+        or _bool_from_data(data, "browser_start_screen_visible", "start_screen_visible") is not None
+        or _bool_from_data(data, "browser_game_connected", "game_connected") is not None
+        or _number_from_data(data, "browser_game_socket_ready_state", "game_socket_ready_state") is not None
+        or alive_amt is not None
+        or dead_amt is not None
+    )
+    if not has_lifecycle:
+        runtime_state["recording_lifecycle_uncertain_frames"] = int(
+            runtime_state.get("recording_lifecycle_uncertain_frames", 0)
+        ) + 1
+    else:
+        runtime_state["recording_lifecycle_uncertain_frames"] = 0
+
+    reason_parts = _stale_playable_reason_parts(runtime_state, data)
+    hard_lifecycle_parts = {
+        "play_or_lastscore_visible",
+        "socket_not_open",
+        "game_disconnected",
+        "slither_dead_amt_positive",
+        "game_time_stale",
+        "lifecycle_uncertain",
+        "recent_start_screen_suppressed",
+        "session_event_cleared_after_start_screen",
+    }
+    lifecycle_score = sum(1 for part in reason_parts if part in hard_lifecycle_parts)
+    boring_score = sum(1 for part in reason_parts if part in {"mass_unchanged", "low_motion"})
+    score = lifecycle_score + min(1, boring_score)
+    runtime_state["recording_stale_playable_score"] = score
+    runtime_state["recording_stale_playable_reason"] = ",".join(reason_parts) if reason_parts else None
+
+    if score < STALE_PLAYABLE_SCORE_THRESHOLD:
+        runtime_state["recording_stale_playable_watchdog_active"] = False
+        runtime_state["recording_stale_playable_first_timestamp"] = None
+        runtime_state["recording_stale_playable_last_timestamp"] = None
+        runtime_state["recording_stale_playable_frame_count"] = 0
+        runtime_state["recording_stale_playable_elapsed"] = None
+        runtime_state["recording_stale_playable_timeout_active"] = False
+        return None
+
+    first = runtime_state.get("recording_stale_playable_first_timestamp")
+    if not isinstance(first, (int, float)):
+        first = now
+        runtime_state["recording_stale_playable_first_timestamp"] = first
+    stale_frame_count = int(runtime_state.get("recording_stale_playable_frame_count", 0)) + 1
+    elapsed = max(0.0, now - float(first))
+    runtime_state["recording_stale_playable_watchdog_active"] = True
+    runtime_state["recording_stale_playable_last_timestamp"] = now
+    runtime_state["recording_stale_playable_frame_count"] = stale_frame_count
+    runtime_state["recording_stale_playable_elapsed"] = elapsed
+
+    if stale_frame_count >= STALE_PLAYABLE_MIN_FRAMES and elapsed >= STALE_PLAYABLE_MIN_SECONDS:
+        runtime_state["recording_stale_playable_timeout_active"] = True
+        reason = runtime_state.get("recording_stale_playable_reason")
+        print(
+            "Auto recording stale playable session timed out: "
+            f"frames={stale_frame_count} elapsed={elapsed:.2f} reason={reason}"
+        )
+        return "stale_playable_session_timeout"
+    return None
 
 
 def _auto_recording_start_screen_stop_reason(
@@ -1542,7 +1878,7 @@ def auto_recording_stop_event(runtime_state: dict[str, object], data: dict[str, 
     current_snake_id = browser_snake_id(snake_data)
     event_type = "death" if reason == "death_event" else (
         "death_inferred"
-        if reason in {"my_snake_dead", "my_snake_alive_false"}
+        if reason in {"my_snake_dead", "my_snake_alive_false", "dead_mtm_active"}
         else "session_end"
     )
     event = {
@@ -1567,6 +1903,59 @@ def auto_recording_stop_event(runtime_state: dict[str, object], data: dict[str, 
             ) is True,
             "recording_start_screen_stale_timeout_reason": runtime_state.get(
                 "recording_start_screen_stale_timeout_reason"
+            ),
+        })
+    if reason == "stale_playable_session_timeout":
+        event.update({
+            "recording_stale_playable_watchdog_active": runtime_state.get(
+                "recording_stale_playable_watchdog_active"
+            ) is True,
+            "recording_stale_playable_score": runtime_state.get(
+                "recording_stale_playable_score"
+            ),
+            "recording_stale_playable_reason": runtime_state.get(
+                "recording_stale_playable_reason"
+            ),
+            "recording_stale_playable_frame_count": runtime_state.get(
+                "recording_stale_playable_frame_count"
+            ),
+            "recording_stale_playable_elapsed": runtime_state.get(
+                "recording_stale_playable_elapsed"
+            ),
+            "recording_stale_playable_timeout_active": runtime_state.get(
+                "recording_stale_playable_timeout_active"
+            ) is True,
+            "recording_mass_unchanged_frames": runtime_state.get(
+                "recording_mass_unchanged_frames"
+            ),
+            "recording_low_motion_frames": runtime_state.get(
+                "recording_low_motion_frames"
+            ),
+            "recording_game_time_stale_frames": runtime_state.get(
+                "recording_game_time_stale_frames"
+            ),
+            "recording_lifecycle_uncertain_frames": runtime_state.get(
+                "recording_lifecycle_uncertain_frames"
+            ),
+            "browser_ui_play_or_lastscore_visible": _bool_from_data(
+                data,
+                "browser_ui_play_or_lastscore_visible",
+            ),
+            "browser_game_socket_ready_state": _first_not_none(
+                data.get("browser_game_socket_ready_state"),
+                data.get("game_socket_ready_state"),
+            ),
+            "browser_game_connected": _first_not_none(
+                _bool_from_data(data, "browser_game_connected"),
+                _bool_from_data(data, "game_connected"),
+            ),
+            "browser_slither_alive_amt": _first_not_none(
+                data.get("browser_slither_alive_amt"),
+                data.get("slither_alive_amt"),
+            ),
+            "browser_slither_dead_amt": _first_not_none(
+                data.get("browser_slither_dead_amt"),
+                data.get("slither_dead_amt"),
             ),
         })
     return event

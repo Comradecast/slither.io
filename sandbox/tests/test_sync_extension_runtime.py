@@ -24,6 +24,11 @@ def test_sync_extension_runtime_copies_repo_runtime(tmp_path):
     assert "function browserGameSessionFacts()" in synced
     assert "game_dead_mtm: finiteNumberOrNull(window.dead_mtm)" in synced
     assert "game_dead_mtm_active: typeof window.dead_mtm === 'number' ? window.dead_mtm >= 0 : null" in synced
+    assert "browser_game_time: gameTime" in synced
+    assert "browser_game_socket_ready_state" in synced
+    assert "browser_slither_alive_amt: player ? finiteNumberOrNull(player.alive_amt) : null" in synced
+    assert "browser_slither_dead_amt: player ? finiteNumberOrNull(player.dead_amt) : null" in synced
+    assert "browser_ui_play_or_lastscore_visible: playOrLastScoreVisible" in synced
     assert "function browserSessionFacts(sessionEventType, sessionStateReason)" in synced
     assert "my_snake_present: !!player" in synced
     assert "inferredSessionEventType = 'death'" in synced

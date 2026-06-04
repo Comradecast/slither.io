@@ -69,11 +69,16 @@ The fields in this section are the current bridge contract, not necessarily the 
 | `lastscore_visible` | Current | DOM visibility for `#lastscore`. |
 | `game_dead_mtm` | Current | Raw game death-transition timestamp marker when available. Values `>= 0` indicate the game has entered its death transition. |
 | `game_dead_mtm_active` | Current | Boolean derived from `game_dead_mtm >= 0`. |
+| `browser_game_time`, `browser_game_frame_time`, `browser_game_last_update_time` | Current | Runtime clock/update scalars used to distinguish advancing play from stale session state. |
 | `game_connected` | Current | Raw game server connection flag when available. |
 | `game_want_play` | Current | Raw game play-request flag when available. |
 | `game_login_fr`, `game_login_iv`, `game_lb_fr` | Current | Raw login/death fade state values used to diagnose transition timing. |
 | `game_socket_ready_state` | Current | Raw game websocket `readyState` when available. |
 | `slither_dead_amt`, `slither_alive_amt` | Current | Raw player snake death/alive animation amounts when available. |
+| `browser_slither_exists`, `browser_slither_id` | Current | Explicit player-object presence and id diagnostics. |
+| `browser_slither_x`, `browser_slither_y`, `browser_slither_render_x`, `browser_slither_render_y` | Current | Logic and rendered player-object coordinates, or `null` when unavailable. |
+| `browser_slither_mass`, `browser_slither_dir`, `browser_slither_ang`, `browser_slither_wang`, `browser_slither_sp`, `browser_slither_tsp`, `browser_slither_ehang`, `browser_slither_wehang` | Current | Scalar player lifecycle/motion diagnostics copied from browser runtime facts; telemetry-only. |
+| `browser_ui_start_screen_visible`, `browser_ui_play_visible`, `browser_ui_login_visible`, `browser_ui_lastscore_visible`, `browser_ui_play_or_lastscore_visible` | Current | Explicit UI visibility facts used by recording lifecycle diagnostics. |
 | `browser_gsc`, `browser_view_xx`, `browser_view_yy` | Current | Camera/render diagnostics normalized by `inject.js`; telemetry-only. |
 | `browser_view_render_available` | Current | Boolean stating whether camera scale and view center were numeric enough to derive render diagnostics. |
 | `browser_visible_min_x`, `browser_visible_max_x`, `browser_visible_min_y`, `browser_visible_max_y` | Current | Approximate visible world bounds derived from view center, browser viewport, and render scale when available; telemetry-only. |
@@ -202,7 +207,7 @@ The current response from `bot_bridge.py` can include:
 | `recording_source` | Current or just-finished recording source: `auto`, `manual`, or `null`. |
 | `recording_started` | True on responses that started a recording. |
 | `recording_stopped` | True on responses that finalized a recording. |
-| `recording_stop_reason` | Finalization reason, such as `death_event`, `snake_id_changed`, `start_screen`, or `start_screen_stale_playable_timeout`. |
+| `recording_stop_reason` | Finalization reason, such as `death_event`, `dead_mtm_active`, `snake_id_changed`, `start_screen`, `start_screen_stale_playable_timeout`, or `stale_playable_session_timeout`. |
 | `recording_snake_id` | Browser snake id for the active auto-recorded session. |
 | `observe_only` | True when bot control is disabled. |
 | `behavior_mode` | Echoed current behavior mode. |
@@ -226,8 +231,9 @@ diagnostics at top level: recording source/id/status, browser `playing`,
 `alive`, `dead`, `my_snake_present`, `my_snake_id`, session event type/reason,
 start-screen DOM visibility (`start_screen_visible`, `login_visible`,
 `play_visible`, `lastscore_visible`), raw game session markers (`game_dead_mtm`,
-`game_dead_mtm_active`, `game_connected`, `game_want_play`, login fade state,
-game websocket ready state, and snake alive/dead animation amounts), payload
+`game_dead_mtm_active`, `game_connected`, `game_want_play`, game/update time,
+login fade state, game websocket ready state, UI play/last-score visibility,
+and snake alive/dead animation amounts), payload
 liveness/session-event presence flags, extension connection id, and recording
 protocol version. These fields are intentionally not hidden only in nested debug
 structures so failed live runs can show whether the browser reported a live
@@ -280,11 +286,40 @@ start-screen contradictions suppressed while preventing indefinite recording
 hangs after visual death when the page keeps reporting stale playable-snake
 state.
 
+Start-screen suppression alone was not enough for the later stale playable
+class: in `20260604T015403Z_bot_control_recording.jsonl`, the contradiction
+cleared after spawn, then the page continued to emit playable frames after
+visual death with no start screen, no `death` event, no missing snake, and
+`playing == true`. The bridge now tracks a separate stale playable watchdog for
+active auto recordings. It records `recording_playable_frame_count`,
+`recording_mass_unchanged_frames`, `recording_low_motion_frames`,
+`recording_game_time_stale_frames`, `recording_lifecycle_uncertain_frames`,
+`recording_stale_playable_score`, `recording_stale_playable_reason`,
+`recording_stale_playable_frame_count`, and
+`recording_stale_playable_elapsed`.
+
+The stale watchdog is intentionally composite. It never finalizes just because
+mass is unchanged, movement is low, enemies are absent, food is sparse, or
+geometry pressure is safe. It requires a playable-looking frame plus lifecycle
+evidence such as UI play/last-score visibility, a non-open game socket,
+`game_connected == false`, positive `slither_dead_amt`, stale game time, missing
+lifecycle facts, or a recently cleared start-screen contradiction, with
+mass/low-motion only as supporting evidence. If that suspicious state persists
+for at least 60 watchdog frames and 3.0 seconds, the bridge appends a final
+`session_end` event and finalizes with
+`recording_stop_reason = "stale_playable_session_timeout"`.
+
+Hard session-end signals still have priority over the stale watchdog:
+`death_event`, `dead_mtm_active`, missing snake, `playing == false`, real start
+screen with missing/non-playable snake, extension disconnect, and bridge
+shutdown finalize first. Manual recordings remain user-controlled and are not
+closed by the auto-recording watchdog.
+
 Geometry danger telemetry does not itself stop recordings. Fields such as
 collision-imminent, no-safe-candidate, negative clearance, or collision pressure
 remain bot-risk diagnostics only; recording finalization still requires an
-authoritative browser/session signal, snake id change, extension disconnect, or
-bridge shutdown.
+authoritative browser/session signal, stale playable lifecycle timeout, snake id
+change, extension disconnect, or bridge shutdown.
 
 `inject.js` applies the command by setting:
 

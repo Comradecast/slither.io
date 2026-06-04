@@ -61,6 +61,25 @@ def _runtime_state(tmp_path: Path) -> dict[str, object]:
         "recording_start_screen_suppressed_elapsed": None,
         "recording_start_screen_stale_timeout_active": False,
         "recording_start_screen_stale_timeout_reason": None,
+        "recording_playable_frame_count": 0,
+        "recording_last_mass": None,
+        "recording_mass_unchanged_frames": 0,
+        "recording_last_position": None,
+        "recording_position_change_distance": None,
+        "recording_low_motion_frames": 0,
+        "recording_last_browser_game_time": None,
+        "recording_game_time_stale_frames": 0,
+        "recording_last_slither_alive_amt": None,
+        "recording_last_slither_dead_amt": None,
+        "recording_lifecycle_uncertain_frames": 0,
+        "recording_stale_playable_watchdog_active": False,
+        "recording_stale_playable_score": 0,
+        "recording_stale_playable_reason": None,
+        "recording_stale_playable_first_timestamp": None,
+        "recording_stale_playable_last_timestamp": None,
+        "recording_stale_playable_frame_count": 0,
+        "recording_stale_playable_elapsed": None,
+        "recording_stale_playable_timeout_active": False,
         "recording_previous_active_compact": None,
         "stats": {"messages_received": 0, "records_written": 0},
         "behavior_mode": "normal",
@@ -92,9 +111,33 @@ def _playable_frame(snake_id: object = "snake-live") -> dict[str, object]:
         "my_snake_present": True,
         "my_snake_id": snake_id,
         "session_event_type": None,
+        "browser_game_time": 1000.0,
+        "browser_game_connected": True,
+        "browser_game_socket_ready_state": 1,
+        "browser_slither_alive_amt": 1.0,
+        "browser_slither_dead_amt": 0.0,
+        "browser_slither_x": 10.0,
+        "browser_slither_y": 20.0,
+        "browser_slither_mass": 42.0,
+        "browser_ui_play_or_lastscore_visible": False,
         "recording_protocol_version": 2,
         "control": {"bot_enabled": True, "recording_enabled": False},
     }
+
+
+def _stale_playable_frame(index: int, snake_id: object = "auto-1") -> dict[str, object]:
+    frame = _playable_frame(snake_id)
+    frame["my_snake"]["x"] = 10.0 + index
+    frame["my_snake"]["y"] = 20.0
+    frame["browser_slither_x"] = 10.0 + index
+    frame["browser_slither_y"] = 20.0
+    frame["browser_game_time"] = 5000.0
+    frame["browser_game_connected"] = True
+    frame["browser_game_socket_ready_state"] = 1
+    frame["browser_ui_play_or_lastscore_visible"] = False
+    frame["browser_slither_alive_amt"] = 1.0
+    frame["browser_slither_dead_amt"] = 0.0
+    return frame
 
 
 def test_full_bridge_startup_manifest_and_telemetry_strings_are_preserved():
@@ -353,6 +396,26 @@ def test_active_auto_recording_finalizes_on_extension_disconnect(tmp_path):
     assert record["extension_connection_id"] == 7
 
 
+def test_extension_disconnect_finalizes_before_stale_playable_timeout(tmp_path, monkeypatch):
+    state = _runtime_state(tmp_path)
+    state["active_client_id"] = 7
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    monkeypatch.setattr("sandbox.extension_bridge.bot_bridge.time.time", lambda: 1000.0)
+    for index in range(59):
+        frame = _stale_playable_frame(index, "auto-1")
+        frame["browser_ui_play_or_lastscore_visible"] = True
+        assert finalize_auto_recording_if_needed(state, frame) is None
+
+    result = finalize_active_auto_recording(state, reason="extension_disconnected")
+
+    assert result is not None
+    assert result["reason"] == "extension_disconnected"
+    records = Path(result["path"]).read_text(encoding="utf-8").strip().splitlines()
+    record = json.loads(records[-1])
+    assert record["event"]["reason"] == "extension_disconnected"
+    assert record["recording_stop_reason"] == "extension_disconnected"
+
+
 def test_active_auto_recording_finalizes_on_bridge_shutdown(tmp_path):
     state = _runtime_state(tmp_path)
     start_auto_recording_if_needed(state, _playable_frame("auto-1"))
@@ -465,8 +528,30 @@ def test_compact_record_includes_liveness_session_diagnostics():
         "game_login_iv": -2,
         "game_lb_fr": 0.25,
         "game_socket_ready_state": 3,
+        "browser_game_time": 123456.0,
+        "browser_game_frame_time": 16.7,
+        "browser_game_last_update_time": 123450.0,
+        "browser_ui_start_screen_visible": False,
+        "browser_ui_play_visible": False,
+        "browser_ui_login_visible": False,
+        "browser_ui_lastscore_visible": True,
+        "browser_ui_play_or_lastscore_visible": True,
+        "browser_slither_exists": True,
+        "browser_slither_id": "auto-1",
+        "browser_slither_x": 101.0,
+        "browser_slither_y": 202.0,
+        "browser_slither_render_x": 103.0,
+        "browser_slither_render_y": 204.0,
+        "browser_slither_mass": 45.0,
         "slither_dead_amt": 0.4,
         "slither_alive_amt": 1.0,
+        "browser_slither_dir": 1.1,
+        "browser_slither_ang": 1.2,
+        "browser_slither_wang": 1.3,
+        "browser_slither_sp": 5.5,
+        "browser_slither_tsp": 6.5,
+        "browser_slither_ehang": 1.4,
+        "browser_slither_wehang": 1.5,
     }))
 
     assert record["browser_playing"] is False
@@ -489,8 +574,30 @@ def test_compact_record_includes_liveness_session_diagnostics():
     assert record["browser_game_login_iv"] == -2
     assert record["browser_game_lb_fr"] == 0.25
     assert record["browser_game_socket_ready_state"] == 3
+    assert record["browser_game_time"] == 123456.0
+    assert record["browser_game_frame_time"] == 16.7
+    assert record["browser_game_last_update_time"] == 123450.0
+    assert record["browser_ui_start_screen_visible"] is False
+    assert record["browser_ui_play_visible"] is False
+    assert record["browser_ui_login_visible"] is False
+    assert record["browser_ui_lastscore_visible"] is True
+    assert record["browser_ui_play_or_lastscore_visible"] is True
+    assert record["browser_slither_exists"] is True
+    assert record["browser_slither_id"] == "auto-1"
+    assert record["browser_slither_x"] == 101.0
+    assert record["browser_slither_y"] == 202.0
+    assert record["browser_slither_render_x"] == 103.0
+    assert record["browser_slither_render_y"] == 204.0
+    assert record["browser_slither_mass"] == 45.0
     assert record["browser_slither_dead_amt"] == 0.4
     assert record["browser_slither_alive_amt"] == 1.0
+    assert record["browser_slither_dir"] == 1.1
+    assert record["browser_slither_ang"] == 1.2
+    assert record["browser_slither_wang"] == 1.3
+    assert record["browser_slither_sp"] == 5.5
+    assert record["browser_slither_tsp"] == 6.5
+    assert record["browser_slither_ehang"] == 1.4
+    assert record["browser_slither_wehang"] == 1.5
     assert record["extension_protocol_version"] == 2
 
 
@@ -855,6 +962,131 @@ def test_repeated_stale_normal_bot_frames_do_not_stop_auto_recording(tmp_path):
     assert state["recording_session"] is not None
 
 
+def test_low_motion_alone_does_not_trigger_stale_playable_timeout(tmp_path, monkeypatch):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    clock = [1000.0]
+
+    def fake_time() -> float:
+        return clock[0]
+
+    monkeypatch.setattr("sandbox.extension_bridge.bot_bridge.time.time", fake_time)
+    results = []
+    for index in range(90):
+        frame = _playable_frame("auto-1")
+        frame["browser_game_time"] = 1000.0 + index
+        frame["browser_slither_x"] = 10.0
+        frame["browser_slither_y"] = 20.0
+        frame["my_snake"]["x"] = 10.0
+        frame["my_snake"]["y"] = 20.0
+        clock[0] += 0.1
+        results.append(finalize_auto_recording_if_needed(state, frame))
+
+    assert all(result is None for result in results)
+    assert state["recording_session"] is not None
+    assert state["recording_low_motion_frames"] >= 60
+    assert state["recording_stale_playable_timeout_active"] is False
+
+
+def test_mass_unchanged_alone_does_not_trigger_stale_playable_timeout(tmp_path, monkeypatch):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    clock = [1000.0]
+
+    def fake_time() -> float:
+        return clock[0]
+
+    monkeypatch.setattr("sandbox.extension_bridge.bot_bridge.time.time", fake_time)
+    results = []
+    for index in range(90):
+        frame = _playable_frame("auto-1")
+        frame["browser_game_time"] = 1000.0 + index
+        frame["browser_slither_x"] = 10.0 + index
+        frame["my_snake"]["x"] = 10.0 + index
+        clock[0] += 0.1
+        results.append(finalize_auto_recording_if_needed(state, frame))
+
+    assert all(result is None for result in results)
+    assert state["recording_session"] is not None
+    assert state["recording_mass_unchanged_frames"] >= 60
+    assert state["recording_stale_playable_timeout_active"] is False
+
+
+def test_persistent_playable_lifecycle_inconsistency_triggers_stale_timeout(tmp_path, monkeypatch):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    clock = [1000.0]
+
+    def fake_time() -> float:
+        return clock[0]
+
+    monkeypatch.setattr("sandbox.extension_bridge.bot_bridge.time.time", fake_time)
+    results = []
+    for index in range(61):
+        frame = _stale_playable_frame(index, "auto-1")
+        frame["browser_ui_play_or_lastscore_visible"] = True
+        clock[0] += 0.1
+        results.append(finalize_auto_recording_if_needed(state, frame))
+
+    assert all(result is None for result in results[:60])
+    result = results[-1]
+    assert result is not None
+    assert result["reason"] == "stale_playable_session_timeout"
+    records = [
+        json.loads(line)
+        for line in Path(result["path"]).read_text(encoding="utf-8").splitlines()
+    ]
+    final_record = records[-1]
+    assert final_record["event"]["type"] == "session_end"
+    assert final_record["event"]["reason"] == "stale_playable_session_timeout"
+    assert final_record["recording_stop_reason"] == "stale_playable_session_timeout"
+    assert final_record["recording_stale_playable_timeout_active"] is True
+    assert final_record["recording_stale_playable_score"] >= 3
+    assert "game_time_stale" in final_record["recording_stale_playable_reason"]
+    assert "play_or_lastscore_visible" in final_record["recording_stale_playable_reason"]
+    assert final_record["event"]["recording_stale_playable_timeout_active"] is True
+    assert final_record["event"]["recording_stale_playable_frame_count"] >= 60
+    assert final_record["browser_ui_play_or_lastscore_visible"] is True
+    assert final_record["browser_game_socket_ready_state"] == 1
+    assert final_record["browser_game_connected"] is True
+    assert final_record["browser_slither_alive_amt"] == 1.0
+    assert final_record["browser_slither_dead_amt"] == 0.0
+
+
+def test_death_event_finalizes_before_stale_playable_timeout(tmp_path, monkeypatch):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    monkeypatch.setattr("sandbox.extension_bridge.bot_bridge.time.time", lambda: 1000.0)
+    for index in range(59):
+        frame = _stale_playable_frame(index, "auto-1")
+        frame["browser_ui_play_or_lastscore_visible"] = True
+        assert finalize_auto_recording_if_needed(state, frame) is None
+
+    death_frame = _stale_playable_frame(60, "auto-1")
+    death_frame["session_event_type"] = "death"
+    result = finalize_auto_recording_if_needed(state, death_frame)
+
+    assert result is not None
+    assert result["reason"] == "death_event"
+
+
+def test_dead_mtm_active_finalizes_before_stale_playable_timeout(tmp_path, monkeypatch):
+    state = _runtime_state(tmp_path)
+    start_auto_recording_if_needed(state, _playable_frame("auto-1"))
+    monkeypatch.setattr("sandbox.extension_bridge.bot_bridge.time.time", lambda: 1000.0)
+    for index in range(59):
+        frame = _stale_playable_frame(index, "auto-1")
+        frame["browser_ui_play_or_lastscore_visible"] = True
+        assert finalize_auto_recording_if_needed(state, frame) is None
+
+    dead_mtm_frame = _stale_playable_frame(60, "auto-1")
+    dead_mtm_frame["game_dead_mtm_active"] = True
+    result = finalize_auto_recording_if_needed(state, dead_mtm_frame)
+
+    assert result is not None
+    assert result["reason"] == "dead_mtm_active"
+
+
 def test_geometry_risk_telemetry_alone_does_not_stop_auto_recording(tmp_path):
     state = _runtime_state(tmp_path)
     start_auto_recording_if_needed(state, _playable_frame("auto-1"))
@@ -989,7 +1221,7 @@ def test_start_screen_finalizes_when_dead_mtm_active(tmp_path):
     result = finalize_auto_recording_if_needed(state, frame)
 
     assert result is not None
-    assert result["reason"] == "start_screen"
+    assert result["reason"] == "dead_mtm_active"
 
 
 def test_repeated_playable_start_screen_frames_keep_single_auto_recording_open(tmp_path):
