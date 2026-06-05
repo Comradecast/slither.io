@@ -2,8 +2,10 @@
 
 ## Purpose
 
-`v0.33.0-geometry-foundation-controller` replaces the legacy live heading
-cascade with an active geometry-first controller foundation.
+`v0.33.0-geometry-foundation-controller` replaced the legacy live heading
+cascade with a geometry-first controller foundation. The final rescue pass now
+routes live control through `SurvivalKernel` by default, so this controller is a
+fallback/helper path unless `Config.SURVIVAL_KERNEL_ENABLED` is disabled.
 
 The active runtime path is:
 
@@ -38,8 +40,10 @@ SafetyInvariantResult
 GeometryFoundationController
 ```
 
-`BotController.update()` uses this controller by default and stores the action
-from `GeometryDecision` after the final invariant check.
+`BotController.update()` reaches this controller only when
+`Config.SURVIVAL_KERNEL_ENABLED` is false and
+`Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED` is true. The survival kernel is
+the default live heading authority.
 
 ## Scoring Priority
 

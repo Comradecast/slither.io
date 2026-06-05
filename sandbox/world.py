@@ -3,6 +3,7 @@ from sandbox.snake import Snake
 from sandbox.food import FoodManager
 from sandbox.collision import CollisionDetector
 from sandbox.bot.controller import BotController
+from sandbox.bot.raw_hazard import raw_hazard_from_simulation
 from sandbox.logging_.game_logger import GameLogger
 from sandbox.logging_.metrics import MetricsTracker
 
@@ -32,7 +33,16 @@ class World:
     def update(self, dt: float):
         # 0. Bot controllers
         for bot_id, controller in self.bot_controllers.items():
-            controller.update(self.snakes, self.food_manager.items, self.tick)
+            raw_hazard = raw_hazard_from_simulation(
+                controller.snake,
+                self.snakes,
+            ).as_dict()
+            controller.update(
+                self.snakes,
+                self.food_manager.items,
+                self.tick,
+                raw_hazard=raw_hazard,
+            )
             
         # 1. Update snakes and metrics
         for snake in self.snakes:

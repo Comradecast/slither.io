@@ -125,6 +125,68 @@ def raw_hazard_from_browser_state(data: dict[str, object], *, map_radius: float)
     )
 
 
+def raw_hazard_from_simulation(
+    my_snake: object,
+    snakes: list[object],
+    *,
+    map_radius: float = Config.WORLD_RADIUS,
+) -> RawHazard:
+    """Build raw-hazard diagnostics from the complete deterministic sandbox state."""
+    my_x = finite_number(getattr(getattr(my_snake, "pos", None), "x", None))
+    my_y = finite_number(getattr(getattr(my_snake, "pos", None), "y", None))
+    if my_x is None or my_y is None:
+        return RawHazard(raw_hazard_source="simulation_uncertain", raw_hazard_uncertainty=True)
+
+    self_radius = Config.get_radius(float(getattr(my_snake, "mass", 10.0)))
+    best_head = None
+    best_body = None
+    best_head_radius = None
+    best_body_radius = None
+    enemy_count = 0
+    body_point_count = 0
+
+    for snake in snakes:
+        if snake is my_snake or getattr(snake, "alive", True) is False:
+            continue
+        enemy_count += 1
+        radius = Config.get_radius(float(getattr(snake, "mass", 10.0)))
+        pos = getattr(snake, "pos", None)
+        x = finite_number(getattr(pos, "x", None))
+        y = finite_number(getattr(pos, "y", None))
+        if x is not None and y is not None:
+            distance = math.hypot(x - my_x, y - my_y)
+            if distance <= map_radius and (best_head is None or distance < best_head):
+                best_head = distance
+                best_head_radius = radius
+
+        for point in getattr(snake, "segments", []) or []:
+            px = finite_number(getattr(point, "x", None))
+            py = finite_number(getattr(point, "y", None))
+            if px is None or py is None:
+                continue
+            body_point_count += 1
+            distance = math.hypot(px - my_x, py - my_y)
+            if distance <= map_radius and (best_body is None or distance < best_body):
+                best_body = distance
+                best_body_radius = radius
+
+    head_clearance = _clearance(best_head, self_radius, best_head_radius or FALLBACK_ENEMY_RADIUS)
+    body_clearance = _clearance(best_body, self_radius, best_body_radius or FALLBACK_ENEMY_RADIUS)
+    pressure, source = _pressure(body_clearance, head_clearance, False)
+    return RawHazard(
+        raw_enemy_count=enemy_count,
+        raw_enemy_head_count=enemy_count,
+        raw_enemy_body_point_count=body_point_count,
+        nearest_raw_enemy_head_distance=best_head,
+        nearest_raw_enemy_body_distance=best_body,
+        nearest_raw_enemy_head_clearance=head_clearance,
+        nearest_raw_enemy_body_clearance=body_clearance,
+        raw_hazard_pressure_level=pressure,
+        raw_hazard_source=source or "simulation",
+        raw_hazard_uncertainty=False,
+    )
+
+
 def _first_int(*values: object) -> int | None:
     for value in values:
         number = finite_number(value)

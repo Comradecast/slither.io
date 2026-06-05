@@ -9,6 +9,7 @@ from sandbox.bot.steering import Steering
 from sandbox.bot.strategy import Strategy, StrategyMode, StrategyResult
 from sandbox.bot.geometry_foundation_controller import GeometryFoundationController
 from sandbox.bot.live_geometry import LiveGeometryController
+from sandbox.bot.survival_kernel import SurvivalKernel
 from sandbox.bot.unified_heading_scorer import HeadingScore, UnifiedHeadingScorer
 from sandbox.config import Config
 from sandbox.logging_.game_logger import GameLogger
@@ -61,6 +62,7 @@ class BotController:
         self.unified_heading_scorer = UnifiedHeadingScorer()
         self.live_geometry_controller = LiveGeometryController()
         self.geometry_foundation_controller = GeometryFoundationController()
+        self.survival_kernel = SurvivalKernel()
         self.last_decision: dict | None = None
         self._previous_head_position: Vector2 | None = None
         self._previous_geometry_heading: float | None = None
@@ -87,6 +89,8 @@ class BotController:
             food_items,
             raw_hazard=raw_hazard,
         )
+        if Config.SURVIVAL_KERNEL_ENABLED:
+            return self._update_survival_kernel(perception_state, tick=tick)
         if Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED:
             return self._update_geometry_foundation(perception_state, tick=tick)
 
@@ -266,6 +270,82 @@ class BotController:
         self.snake.boosting = action.boost
         if self._shadow_abort_cooldown_remaining > 0 and abort_reason is None:
             self._shadow_abort_cooldown_remaining -= 1
+        return action
+
+    def _update_survival_kernel(self, perception_state, tick: int = 0) -> BotAction:
+        observed_movement_heading = self._observed_movement_heading(perception_state)
+        decision = self.survival_kernel.decide(
+            perception_state,
+            observed_movement_heading=observed_movement_heading,
+            previous_selected_heading=self._previous_geometry_heading,
+        )
+        action = BotAction(target_angle=decision.heading, boost=decision.boost)
+        telemetry = self.survival_kernel.telemetry(decision)
+        self.last_decision = {
+            "controller_architecture": "survival_kernel",
+            "strategy_mode": "survival_first",
+            "defensive_reason": decision.selected.rejection_reason or decision.pressure_level,
+            "target_position": None,
+            "requested_heading": decision.heading,
+            "final_heading": action.target_angle,
+            "requested_boost": False,
+            "final_boost": action.boost,
+            "safety_gate_overridden": False,
+            "safety_gate_reason": "survival_kernel_authority",
+            "active_threat_count": perception_state.active_threat_count,
+            "visible_food_count": len(perception_state.visible_food),
+            "visible_snake_count": len(perception_state.visible_snakes),
+            "closing_threat_count": perception_state.closing_threat_count,
+            "persistent_threat_count": perception_state.persistent_threat_count,
+            "recent_missing_threat_count": perception_state.recent_missing_threat_count,
+            "reacquired_threat_count": perception_state.reacquired_threat_count,
+            "shadow_target_id": None,
+            "shadow_distance_error": None,
+            "shadow_target_heading": None,
+            "shadow_target_boosting": None,
+            "shadow_requested_boost": False,
+        }
+        self.last_decision.update(perception_state.diagnostics)
+        self.last_decision.update(telemetry)
+
+        if self.logger:
+            nearest_food_dist = perception_state.visible_food[0].distance if perception_state.visible_food else None
+            self.logger.log_decision(
+                tick=tick,
+                snake_id=self.snake.id,
+                pos_x=self.snake.pos.x,
+                pos_y=self.snake.pos.y,
+                mass=self.snake.mass,
+                heading=self.snake.angle,
+                strategy_mode="survival_kernel",
+                target_pos_x=None,
+                target_pos_y=None,
+                steering_heading=decision.heading,
+                final_heading=action.target_angle,
+                boost=action.boost,
+                safety_gate_overridden=False,
+                safety_gate_reason="survival_kernel_authority",
+                nearest_food_distance=nearest_food_dist,
+                boundary_distance=perception_state.boundary_distance,
+                nearest_threat_distance=perception_state.nearest_threat.distance if perception_state.nearest_threat else None,
+                nearest_threat_score=perception_state.nearest_threat.score if perception_state.nearest_threat else None,
+                nearest_threat_position_x=perception_state.nearest_threat.pos.x if perception_state.nearest_threat else None,
+                nearest_threat_position_y=perception_state.nearest_threat.pos.y if perception_state.nearest_threat else None,
+                highest_threat_score=perception_state.highest_threat.score if perception_state.highest_threat else None,
+                highest_threat_distance=perception_state.highest_threat.distance if perception_state.highest_threat else None,
+                highest_threat_angle=perception_state.highest_threat.angle_diff if perception_state.highest_threat else None,
+                highest_threat_in_forward_cone=perception_state.highest_threat.in_forward_cone if perception_state.highest_threat else None,
+                defensive_reason=decision.pressure_level,
+                active_threat_count=perception_state.active_threat_count,
+            )
+
+        if self.metrics:
+            self.metrics.record_decision()
+
+        self.snake.target_angle = action.target_angle
+        self.snake.boosting = action.boost
+        self._previous_head_position = perception_state.my_head.copy()
+        self._previous_geometry_heading = action.target_angle
         return action
 
     def _update_geometry_foundation(self, perception_state, tick: int = 0) -> BotAction:

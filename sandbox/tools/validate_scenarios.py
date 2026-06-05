@@ -9,6 +9,7 @@ from typing import Callable, Iterable
 
 from sandbox.bot.controller import BotController
 from sandbox.bot.perception import Perception
+from sandbox.bot.raw_hazard import raw_hazard_from_simulation
 from sandbox.bot.safety_gate import SafetyGate
 from sandbox.bot.steering import Steering
 from sandbox.bot.strategy import Strategy
@@ -96,7 +97,11 @@ class ScenarioRunner:
         )
 
         controller = BotController(my_snake)
-        controller_action = controller.update(snakes, foods)
+        controller_action = controller.update(
+            snakes,
+            foods,
+            raw_hazard=raw_hazard_from_simulation(my_snake, snakes).as_dict(),
+        )
 
         result = {
             "scenario": name,

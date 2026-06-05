@@ -1,4 +1,6 @@
-from sandbox.bot.raw_hazard import raw_hazard_from_browser_state
+from sandbox.bot.raw_hazard import raw_hazard_from_browser_state, raw_hazard_from_simulation
+from sandbox.snake import Snake
+from sandbox.vector import Vector2
 
 
 def _raw_frame(*, snakes=None, extra=None):
@@ -70,3 +72,19 @@ def test_missing_raw_data_while_playable_marks_uncertainty_without_collision():
     assert payload["raw_hazard_uncertainty"] is True
     assert payload["raw_hazard_pressure_level"] == "caution"
     assert payload["raw_hazard_effective_clearance"] is None
+
+
+def test_simulation_raw_hazard_uses_complete_sandbox_visibility():
+    me = Snake(1, 0.0, 0.0)
+    far_enemy = Snake(2, 500.0, 0.0)
+    near_enemy = Snake(3, 140.0, 0.0)
+    near_enemy.segments = [Vector2(45.0, 0.0)]
+
+    safe = raw_hazard_from_simulation(me, [me, far_enemy]).as_dict()
+    danger = raw_hazard_from_simulation(me, [me, near_enemy]).as_dict()
+
+    assert safe["raw_hazard_active"] is False
+    assert safe["raw_hazard_pressure_level"] == "safe"
+    assert safe["raw_hazard_uncertainty"] is False
+    assert danger["raw_hazard_active"] is True
+    assert danger["raw_hazard_source"] == "raw_body"

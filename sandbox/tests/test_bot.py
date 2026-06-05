@@ -16,22 +16,28 @@ from sandbox.bot.unified_heading_scorer import HeadingScore, UnifiedHeadingChoic
 
 @contextmanager
 def legacy_controller_path():
+    old_survival = Config.SURVIVAL_KERNEL_ENABLED
     old_geometry = Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED
     old_legacy = Config.LEGACY_CONTROLLER_TELEMETRY_ENABLED
+    Config.SURVIVAL_KERNEL_ENABLED = False
     Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = False
     Config.LEGACY_CONTROLLER_TELEMETRY_ENABLED = True
     try:
         yield
     finally:
+        Config.SURVIVAL_KERNEL_ENABLED = old_survival
         Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = old_geometry
         Config.LEGACY_CONTROLLER_TELEMETRY_ENABLED = old_legacy
 
 
 @pytest.fixture(autouse=True)
 def restore_controller_flags():
+    old_survival = Config.SURVIVAL_KERNEL_ENABLED
     old_geometry = Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED
     old_legacy = Config.LEGACY_CONTROLLER_TELEMETRY_ENABLED
+    Config.SURVIVAL_KERNEL_ENABLED = False
     yield
+    Config.SURVIVAL_KERNEL_ENABLED = old_survival
     Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = old_geometry
     Config.LEGACY_CONTROLLER_TELEMETRY_ENABLED = old_legacy
 
@@ -40,7 +46,24 @@ def _controller_source() -> str:
     return Path("sandbox/bot/controller.py").read_text(encoding="utf-8")
 
 
-def test_geometry_foundation_path_owns_heading_authority_source():
+def test_survival_kernel_path_owns_live_heading_authority_source():
+    source = _controller_source()
+    update_block = source[source.index("    def update("):source.index("    def _update_geometry_foundation")]
+
+    assert "if Config.SURVIVAL_KERNEL_ENABLED:" in update_block
+    assert update_block.index("return self._update_survival_kernel") < update_block.index(
+        "if Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED:"
+    )
+    survival_block = source[
+        source.index("    def _update_survival_kernel"):
+        source.index("    def _update_geometry_foundation")
+    ]
+    assert "action = BotAction(target_angle=decision.heading, boost=decision.boost)" in survival_block
+    assert "self.safety_gate.filter_action" not in survival_block
+    assert "_unified_scorer_telemetry" not in survival_block
+
+
+def test_geometry_foundation_path_remains_available_but_after_survival_source():
     source = _controller_source()
     update_block = source[source.index("    def update("):source.index("    def _update_geometry_foundation")]
     geometry_block = source[
@@ -55,6 +78,43 @@ def test_geometry_foundation_path_owns_heading_authority_source():
     assert "BotAction(target_angle=invariant.heading, boost=invariant.boost)" in geometry_block
     assert "self.safety_gate.filter_action" not in geometry_block
     assert "_unified_scorer_telemetry" not in geometry_block
+
+
+def test_bot_controller_uses_survival_kernel_when_enabled():
+    Config.SURVIVAL_KERNEL_ENABLED = True
+    snake = Snake(1, 0, 0, 0)
+    controller = BotController(snake)
+
+    action = controller.update([snake], [], raw_hazard={"raw_hazard_pressure_level": "safe"})
+    decision = controller.last_decision
+
+    assert decision["controller_architecture"] == "survival_kernel"
+    assert decision["survival_kernel_enabled"] is True
+    assert decision["survival_kernel_selected"] is True
+    assert action.target_angle == pytest.approx(decision["survival_selected_heading"])
+    assert action.boost is False
+    assert decision["survival_final_boost"] is False
+
+
+def test_survival_kernel_final_action_cannot_be_countermanded_by_legacy_layers():
+    Config.SURVIVAL_KERNEL_ENABLED = True
+    Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = True
+    Config.LEGACY_CONTROLLER_TELEMETRY_ENABLED = True
+    snake = Snake(1, 0, 0, 0)
+    controller = BotController(snake)
+
+    action = controller.update(
+        [snake, Snake(2, 80, 0, math.pi)],
+        [FoodItem(100, 0, 10.0)],
+        raw_hazard={"raw_hazard_active": True, "raw_hazard_pressure_level": "danger"},
+    )
+    decision = controller.last_decision
+
+    assert decision["controller_architecture"] == "survival_kernel"
+    assert decision["final_heading"] == pytest.approx(decision["survival_selected_heading"])
+    assert action.target_angle == pytest.approx(decision["survival_selected_heading"])
+    assert decision["survival_legacy_bypassed"] is True
+    assert action.boost is False
 
 
 def test_geometry_foundation_legacy_controller_is_telemetry_only_source():

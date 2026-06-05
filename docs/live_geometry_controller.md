@@ -4,8 +4,10 @@
 
 `v0.32.0-live-geometry-controller` moved the bot away from repeated
 death-by-death cascade patches and toward a geometry-first, scorer-first control
-model. `v0.33.0-geometry-foundation-controller` makes that geometry foundation
-the active default heading controller.
+model. `v0.33.0-geometry-foundation-controller` made that geometry foundation
+an active controller. The final rescue pass now makes `SurvivalKernel` the
+default live heading controller and uses `LiveGeometryAnalyzer` as a helper for
+survival candidate geometry.
 
 The legacy path was:
 
@@ -13,19 +15,19 @@ The legacy path was:
 Strategy -> Steering -> SafetyGate -> emergency UnifiedHeadingScorer override
 ```
 
-That path is now retained for comparison telemetry when
-`LEGACY_CONTROLLER_TELEMETRY_ENABLED` is true. The active path is:
+That path is now retained for comparison telemetry when explicitly enabled.
+The active default path is:
 
 ```text
 PerceptionState
--> GeometryFoundationController
--> swept trajectory survival scoring
--> intent bias
--> safety invariant check
+-> SurvivalKernel
+-> dense candidate generation
+-> LiveGeometryAnalyzer swept trajectory geometry
+-> hard rejection / least-bad survival ordering
 -> Action
 ```
 
-Boost policy remains conservative and still uses existing boost safety checks.
+Boost is disabled by default in the survival kernel.
 
 ## Prior-Art Concepts Used
 
@@ -80,6 +82,12 @@ Implemented in `sandbox/bot/live_geometry.py`:
 - `GeometryDecision`
 - `SafetyInvariantResult`
 - `GeometryFoundationController`
+
+The final rescue pass adds `sandbox/bot/survival_kernel.py`:
+
+- `SurvivalCandidate`
+- `SurvivalDecision`
+- `SurvivalKernel`
 
 ## Geometry Features
 

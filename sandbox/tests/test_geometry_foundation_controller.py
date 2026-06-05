@@ -27,11 +27,14 @@ def _geometry_foundation_source() -> str:
 
 @pytest.fixture(autouse=True)
 def restore_controller_flags():
+    old_survival = Config.SURVIVAL_KERNEL_ENABLED
     old_geometry = Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED
     old_legacy = Config.LEGACY_CONTROLLER_TELEMETRY_ENABLED
+    Config.SURVIVAL_KERNEL_ENABLED = False
     Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = True
     Config.LEGACY_CONTROLLER_TELEMETRY_ENABLED = True
     yield
+    Config.SURVIVAL_KERNEL_ENABLED = old_survival
     Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = old_geometry
     Config.LEGACY_CONTROLLER_TELEMETRY_ENABLED = old_legacy
 

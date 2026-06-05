@@ -247,10 +247,18 @@ def test_turn_cost_penalizes_sharp_unnecessary_turns():
 
 
 def test_controller_records_unified_scorer_telemetry_without_changing_final_action():
+    old_survival = Config.SURVIVAL_KERNEL_ENABLED
+    old_geometry = Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED
+    Config.SURVIVAL_KERNEL_ENABLED = False
+    Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = False
     s = Snake(1, 0, 0, 0)
     controller = BotController(s)
 
-    action = controller.update([s], [])
+    try:
+        action = controller.update([s], [])
+    finally:
+        Config.SURVIVAL_KERNEL_ENABLED = old_survival
+        Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED = old_geometry
 
     assert action.target_angle == pytest.approx(controller.last_decision["final_heading"])
     assert s.target_angle == pytest.approx(action.target_angle)

@@ -315,6 +315,49 @@ screen with missing/non-playable snake, extension disconnect, and bridge
 shutdown finalize first. Manual recordings remain user-controlled and are not
 closed by the auto-recording watchdog.
 
+Compact JSONL now also records the active survival-first controller telemetry
+when `SurvivalKernel` owns the frame:
+
+```text
+survival_kernel_enabled
+survival_kernel_selected
+survival_selected_heading
+survival_selected_source
+survival_selected_reachable
+survival_selected_rejection_reason
+survival_pressure_level
+survival_candidate_count
+survival_reachable_candidate_count
+survival_rejected_candidate_count
+survival_safe_candidate_count
+survival_panic_mode
+survival_open_space_heading
+survival_raw_hazard_active
+survival_raw_hazard_pressure_level
+survival_model_safe_but_raw_danger
+survival_raw_body_clearance
+survival_raw_head_clearance
+survival_nearest_raw_body_clearance
+survival_nearest_raw_head_clearance
+survival_nearest_perceived_body_clearance
+survival_nearest_perceived_head_clearance
+survival_min_selected_clearance
+survival_selected_open_space_score
+survival_selected_trap_risk
+survival_selected_head_intercept_risk
+survival_food_score_applied
+survival_legacy_bypassed
+survival_boost_requested
+survival_boost_allowed
+survival_final_boost
+survival_boost_reason
+survival_top_candidates
+```
+
+`survival_top_candidates` is capped to five scalar candidate summaries. These
+fields are controller telemetry only; recording lifecycle still does not stop
+based on geometry danger.
+
 Geometry danger telemetry does not itself stop recordings. Fields such as
 collision-imminent, no-safe-candidate, negative clearance, or collision pressure
 remain bot-risk diagnostics only; recording finalization still requires an

@@ -65,6 +65,7 @@ class Config:
     AI_RESPAWN_DELAY: float = 3.0         # Seconds before dead AI respawns
     AI_VISION_RADIUS: float = 400.0       # How far AI opponent can "see"
     AI_BEHAVIOR_MODE: str = "normal"      # normal | shadow
+    SURVIVAL_KERNEL_ENABLED: bool = True
     GEOMETRY_FOUNDATION_CONTROLLER_ENABLED: bool = True
     LEGACY_CONTROLLER_TELEMETRY_ENABLED: bool = True
     ENEMY_WANG_BLEND: float = 0.3

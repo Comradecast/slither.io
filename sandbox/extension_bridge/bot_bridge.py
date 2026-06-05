@@ -578,6 +578,31 @@ def _compact_geometry_foundation_candidates(candidates: object) -> list[dict[str
     return compact_candidates
 
 
+def _compact_survival_candidates(candidates: object) -> list[dict[str, object]]:
+    if not isinstance(candidates, list):
+        return []
+    compact_candidates = []
+    for candidate in candidates[:5]:
+        if not isinstance(candidate, dict):
+            continue
+        compact_candidates.append({
+            "heading": candidate.get("heading"),
+            "source": candidate.get("source"),
+            "reachable": candidate.get("reachable"),
+            "rejection_reason": candidate.get("rejection_reason"),
+            "min_clearance": candidate.get("min_clearance"),
+            "body_clearance": candidate.get("body_clearance"),
+            "head_clearance": candidate.get("head_clearance"),
+            "boundary_clearance": candidate.get("boundary_clearance"),
+            "open_space_score": candidate.get("open_space_score"),
+            "trap_risk_score": candidate.get("trap_risk_score"),
+            "head_intercept_risk": candidate.get("head_intercept_risk"),
+            "food_score": candidate.get("food_score"),
+            "score": candidate.get("score"),
+        })
+    return compact_candidates
+
+
 def _dict_get(value: object, key: str) -> object | None:
     return value.get(key) if isinstance(value, dict) else None
 
@@ -991,6 +1016,41 @@ def _build_compact_record(
         "speed": my_snake.get("speed"),
         "strategy_mode": decision.get("strategy_mode") if isinstance(decision, dict) else None,
         "controller_architecture": decision.get("controller_architecture") if isinstance(decision, dict) else None,
+        "survival_kernel_enabled": decision.get("survival_kernel_enabled") if isinstance(decision, dict) else None,
+        "survival_kernel_selected": decision.get("survival_kernel_selected") if isinstance(decision, dict) else None,
+        "survival_selected_heading": decision.get("survival_selected_heading") if isinstance(decision, dict) else None,
+        "survival_selected_source": decision.get("survival_selected_source") if isinstance(decision, dict) else None,
+        "survival_selected_reachable": decision.get("survival_selected_reachable") if isinstance(decision, dict) else None,
+        "survival_selected_rejection_reason": decision.get("survival_selected_rejection_reason") if isinstance(decision, dict) else None,
+        "survival_pressure_level": decision.get("survival_pressure_level") if isinstance(decision, dict) else None,
+        "survival_candidate_count": decision.get("survival_candidate_count") if isinstance(decision, dict) else None,
+        "survival_reachable_candidate_count": decision.get("survival_reachable_candidate_count") if isinstance(decision, dict) else None,
+        "survival_rejected_candidate_count": decision.get("survival_rejected_candidate_count") if isinstance(decision, dict) else None,
+        "survival_safe_candidate_count": decision.get("survival_safe_candidate_count") if isinstance(decision, dict) else None,
+        "survival_panic_mode": decision.get("survival_panic_mode") if isinstance(decision, dict) else None,
+        "survival_open_space_heading": decision.get("survival_open_space_heading") if isinstance(decision, dict) else None,
+        "survival_raw_hazard_active": decision.get("survival_raw_hazard_active") if isinstance(decision, dict) else None,
+        "survival_raw_hazard_pressure_level": decision.get("survival_raw_hazard_pressure_level") if isinstance(decision, dict) else None,
+        "survival_model_safe_but_raw_danger": decision.get("survival_model_safe_but_raw_danger") if isinstance(decision, dict) else None,
+        "survival_raw_body_clearance": decision.get("survival_raw_body_clearance") if isinstance(decision, dict) else None,
+        "survival_raw_head_clearance": decision.get("survival_raw_head_clearance") if isinstance(decision, dict) else None,
+        "survival_nearest_raw_body_clearance": decision.get("survival_nearest_raw_body_clearance") if isinstance(decision, dict) else None,
+        "survival_nearest_raw_head_clearance": decision.get("survival_nearest_raw_head_clearance") if isinstance(decision, dict) else None,
+        "survival_nearest_perceived_body_clearance": decision.get("survival_nearest_perceived_body_clearance") if isinstance(decision, dict) else None,
+        "survival_nearest_perceived_head_clearance": decision.get("survival_nearest_perceived_head_clearance") if isinstance(decision, dict) else None,
+        "survival_min_selected_clearance": decision.get("survival_min_selected_clearance") if isinstance(decision, dict) else None,
+        "survival_selected_open_space_score": decision.get("survival_selected_open_space_score") if isinstance(decision, dict) else None,
+        "survival_selected_trap_risk": decision.get("survival_selected_trap_risk") if isinstance(decision, dict) else None,
+        "survival_selected_head_intercept_risk": decision.get("survival_selected_head_intercept_risk") if isinstance(decision, dict) else None,
+        "survival_food_score_applied": decision.get("survival_food_score_applied") if isinstance(decision, dict) else None,
+        "survival_legacy_bypassed": decision.get("survival_legacy_bypassed") if isinstance(decision, dict) else None,
+        "survival_boost_requested": decision.get("survival_boost_requested") if isinstance(decision, dict) else None,
+        "survival_boost_allowed": decision.get("survival_boost_allowed") if isinstance(decision, dict) else None,
+        "survival_final_boost": decision.get("survival_final_boost") if isinstance(decision, dict) else None,
+        "survival_boost_reason": decision.get("survival_boost_reason") if isinstance(decision, dict) else None,
+        "survival_top_candidates": _compact_survival_candidates(
+            decision.get("survival_top_candidates") if isinstance(decision, dict) else None
+        ),
         "geometry_foundation_enabled": decision.get("geometry_foundation_enabled") if isinstance(decision, dict) else None,
         "geometry_foundation_selected_heading": decision.get("geometry_foundation_selected_heading") if isinstance(decision, dict) else None,
         "geometry_foundation_selected_score": decision.get("geometry_foundation_selected_score") if isinstance(decision, dict) else None,

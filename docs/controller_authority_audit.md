@@ -4,84 +4,120 @@
 
 - Repository: `C:/dev/slither.io`
 - Branch: `experiment/mixed-v0.26-control-strategy-boost`
-- HEAD audited: `6d426c9 bridge: hard stop auto recordings on session end`
-- Preceding relevant commits: `c80a937 bridge: auto record live game sessions`, `1a15841 bridge: log manual recording control outcomes`
+- HEAD audited: `10c3303 bridge: timeout stale playable sessions`
+- Preceding relevant commits: `781da09 bridge: timeout stale start-screen suppression`, `62f1e72 controller: add fail-closed raw hazard authority`
 - Worktree state before audit edits: clean
 
 ## 2. Intended active control chain
 
-When `Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED` is true, the intended active control chain is:
+When `Config.SURVIVAL_KERNEL_ENABLED` is true, the intended active control chain is:
 
 1. `BotController.update(...)`
-2. `BotController._update_geometry_foundation(...)`
-3. `GeometryFoundationController.derive_intent_context(...)`
-4. `GeometryFoundationController.decide(...)`
-5. `GeometryFoundationController.final_safety_invariant_check(...)`
-6. `BotAction(target_angle=invariant.heading, boost=invariant.boost)`
+2. `BotController._update_survival_kernel(...)`
+3. `SurvivalKernel.candidate_headings(...)`
+4. `LiveGeometryAnalyzer.analyze(...)` as a geometry helper
+5. `SurvivalKernel.decide(...)`
+6. `BotAction(target_angle=decision.heading, boost=decision.boost)`
 7. bridge serializes `action.target_angle` to `target_x` / `target_y` and `action.boost` to `response["boost"]`
 8. extension runtime applies that target vector and boost flag to the game client
 
-Legacy strategy, steering, safety-gate fallback, and unified heading scorer may produce telemetry under this mode, but must not countermand the geometry foundation action.
+Geometry foundation, legacy strategy, steering, SafetyGate fallback, and unified
+heading scorer may remain available for tests or telemetry when explicitly
+enabled, but must not countermand the survival kernel action.
 
 ## 3. Actual active control chain found in code
 
 The actual code matches the intended chain for heading and boost authority.
 
-`BotController.update(...)` returns immediately into `_update_geometry_foundation(...)` when `Config.GEOMETRY_FOUNDATION_CONTROLLER_ENABLED` is true, before the legacy `Strategy`, `Steering`, `SafetyGate.filter_action(...)`, and `UnifiedHeadingScorer` path.
+`BotController.update(...)` returns immediately into `_update_survival_kernel(...)`
+when `Config.SURVIVAL_KERNEL_ENABLED` is true, before the geometry foundation
+branch and before the legacy `Strategy`, `Steering`, `SafetyGate.filter_action(...)`,
+and `UnifiedHeadingScorer` path.
 
-Inside `_update_geometry_foundation(...)`, the controller:
+Inside `_update_survival_kernel(...)`, the controller:
 
-- derives geometry intent,
-- calls `geometry_foundation_controller.decide(...)`,
-- runs `final_safety_invariant_check(...)`,
-- creates `BotAction(target_angle=invariant.heading, boost=invariant.boost)`,
-- records legacy comparison telemetry after the action is already selected,
+- calls `survival_kernel.decide(...)`,
+- creates `BotAction(target_angle=decision.heading, boost=decision.boost)`,
+- records survival telemetry after the action is already selected,
 - assigns `self.snake.target_angle` and `self.snake.boosting` from that action,
 - returns that action.
 
-The only legacy subsystem invoked in the geometry path is `_legacy_controller_comparison(...)`, and its outputs are merged into `last_decision` as legacy-prefixed telemetry fields.
+No legacy subsystem is invoked in the survival path.
 
 ## 4. Heading authority table
 
-| Layer | Active under geometry foundation | Can change final heading | Evidence |
+| Layer | Active under survival kernel | Can change final heading | Evidence |
 | --- | --- | --- | --- |
-| `BotController.update` geometry flag branch | Yes | Selects geometry path only | Returns `_update_geometry_foundation(...)` before legacy path |
-| `GeometryFoundationController.decide` | Yes | Yes, selects requested geometry heading | Returns `GeometryDecision.heading` from ranked trajectory candidates |
-| `final_safety_invariant_check` | Yes | Yes, but only through geometry invariant fallback | Returns `SafetyInvariantResult.heading` |
+| `BotController.update` survival flag branch | Yes | Selects survival path only | Returns `_update_survival_kernel(...)` before geometry and legacy paths |
+| `SurvivalKernel.decide` | Yes | Yes, selects final survival heading | Returns `SurvivalDecision.heading` from reachable trajectory candidates |
+| `LiveGeometryAnalyzer` | Helper only | No | Produces candidate geometry for the survival kernel |
+| `GeometryFoundationController` | No | No | Only reached when survival kernel is disabled |
 | `SafetyGate.filter_action` | No | No | Only called in legacy path and `_legacy_controller_comparison(...)` |
-| `UnifiedHeadingScorer` | No | No | `_unified_scorer_telemetry(...)` is used in legacy/comparison code, not the active geometry action path |
-| `Strategy` / `Steering` | No | No | Active only when geometry foundation is disabled; comparison output is legacy telemetry |
+| `UnifiedHeadingScorer` | No | No | Used only in legacy/comparison code, not the survival action path |
+| `Strategy` / `Steering` | No | No | Active only when survival and geometry are disabled |
 | Bridge | Yes, transport only | No | Converts final `action.target_angle` to a target point |
 | Extension runtime | Yes, transport only | No | Applies received target vector to `window.xm` / `window.ym` |
 
 ## 5. Boost authority table
 
-| Layer | Active under geometry foundation | Can change final boost | Evidence |
+| Layer | Active under survival kernel | Can change final boost | Evidence |
 | --- | --- | --- | --- |
-| `GeometryFoundationController.decide` | Yes | Requests candidate boost | `GeometryDecision.boost` comes from selected candidate |
-| `final_safety_invariant_check` | Yes | Yes, final authority | `final_boost = final_candidate.boost and boost_safety.allowed` |
-| `SafetyGate.is_boost_safe` helper | Yes, as a helper | Can deny boost through invariant | Called by `_boost_safety(...)`, not via `SafetyGate.filter_action(...)` |
-| `BotController._update_escape_boost_state` | Yes, state accounting | No | Called after `BotAction` is already created |
-| Legacy strategy escape boost | Telemetry only | No | Runs in `_legacy_controller_comparison(...)` under geometry foundation |
+| `SurvivalKernel.decide` | Yes | Yes, but currently always false | Returns `boost=False` |
+| Geometry foundation boost invariant | No | No | Only reached when survival kernel is disabled |
+| `BotController._update_escape_boost_state` | No in survival path | No | Not called by `_update_survival_kernel(...)` |
+| Legacy strategy escape boost | No | No | Not invoked by survival path |
 | Bridge/runtime | Yes, transport only | No | Serialize and apply `action.boost` / `data.boost` |
 
-Important current detail: `_trajectory_candidate(...)` currently builds candidates with `boost=False`, so the geometry foundation path is structurally conservative on boost unless future candidate generation starts requesting boost.
+Important current detail: survival boost is disabled. Telemetry records
+`survival_boost_requested = false`, `survival_boost_allowed = false`,
+`survival_final_boost = false`, and `survival_boost_reason`.
 
 ## 6. Legacy subsystem status table
 
-| Subsystem | Status under geometry foundation | Notes |
+| Subsystem | Status under survival kernel | Notes |
 | --- | --- | --- |
-| `StrategyMode` decisions | Telemetry only | Produced by `_legacy_controller_comparison(...)` |
-| Shadow target / pressure attack / recovery modes | Telemetry only | Legacy fields remain in `last_decision` for comparison |
-| `Steering.compute(...)` | Telemetry only | Used to compute `legacy_requested_heading` |
-| `SafetyGate.filter_action(...)` | Telemetry only | Used to compute `legacy_final_heading`, `legacy_final_boost`, and legacy gate reason |
-| `UnifiedHeadingScorer` | Telemetry only in legacy/comparison path | Does not override geometry foundation final heading |
-| `LiveGeometryController.telemetry(...)` legacy geometry | Telemetry only | Its fields are legacy/comparison diagnostics, not active authority |
-| Escape boost burst/cooldown | State accounting only in geometry path | `_update_escape_boost_state(...)` receives final/requested boost after final action creation |
+| `StrategyMode` decisions | Bypassed | Not called by `_update_survival_kernel(...)` |
+| Shadow target / pressure attack / recovery modes | Bypassed | Not active authority |
+| `Steering.compute(...)` | Bypassed | Not called by `_update_survival_kernel(...)` |
+| `SafetyGate.filter_action(...)` | Bypassed | Not called by `_update_survival_kernel(...)` |
+| `UnifiedHeadingScorer` | Bypassed | Does not override survival final heading |
+| `GeometryFoundationController` | Fallback/helper only | Only active when `SURVIVAL_KERNEL_ENABLED` is false |
+| `LiveGeometryAnalyzer` | Helper | Supplies trajectory geometry to survival kernel |
+| Escape boost burst/cooldown | Bypassed | Survival boost is disabled |
+
+## 6.1 Survival Kernel Behavior
+
+`SurvivalKernel` is deliberately cowardly. It generates at least 48 headings in
+normal frames, 96 under pressure, and 144 in panic/no-safe expansion. Candidate
+anchors include current heading, observed movement heading, previous selected
+heading, largest open arc, best radar/open direction, away/tangent headings
+around the nearest hazard, and a full-circle sweep.
+
+Every candidate is evaluated through swept trajectory geometry from
+`LiveGeometryAnalyzer`, then the kernel applies hard rejection for body/head
+collision, boundary danger, severe head-intercept risk, and unreachable
+pressure escapes. If every candidate is rejected, it selects least-bad by safe
+status, reachability, maximum minimum clearance, open-space score, low
+head-intercept risk, low trap risk, and final score.
+
+Raw hazard has direct authority. If raw hazard reports caution, danger,
+collision, or uncertainty while the filtered perception model is safe, survival
+pressure becomes non-safe and telemetry records
+`survival_model_safe_but_raw_danger`.
+
+Food is optional and safe-only. Food contributes only when pressure is safe,
+raw hazard is inactive, clearance is comfortably high, and open space remains
+healthy. Boost is disabled in this final survival-first pass.
 
 ## 7. Invariant/no-safe-candidate behavior
 
-`GeometryFoundationController.decide(...)` marks `no_safe_candidate` when every candidate has a rejection reason. In that case it sorts candidates with `_least_bad_sort_key(...)` and sets `emergency_selection_reason` to `all_candidates_collision_imminent`.
+`SurvivalKernel.decide(...)` marks panic mode when every normal candidate has a
+rejection reason. In that case it expands to the 144-heading sweep and, if
+needed, selects least-bad by explicit survival ordering.
+
+`GeometryFoundationController.decide(...)` still marks `no_safe_candidate` when
+every candidate has a rejection reason, but this path is only active when
+survival is disabled.
 
 The least-bad sort key favors higher total clearance, reachable headings, lower turn-lag penalty, better clearance trend, body/head clearance, and lower turn cost. That means no-safe selection is explicit and diagnostic, not silent.
 
@@ -114,7 +150,8 @@ The current HEAD includes auto-recording support. That is outside this authority
 
 ## 10. Contradictions or risks found
 
-No contradiction was found in the active heading authority: geometry foundation owns the active heading under the current config.
+No contradiction was found in the active heading authority: SurvivalKernel owns
+the active heading under the current config.
 
 No contradiction was found in bridge/runtime action serialization: the bridge and runtime transport final action data without invoking another control subsystem.
 

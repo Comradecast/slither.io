@@ -601,6 +601,62 @@ def test_compact_record_includes_liveness_session_diagnostics():
     assert record["extension_protocol_version"] == 2
 
 
+def test_compact_record_preserves_survival_kernel_telemetry_and_caps_candidates():
+    record = _build_compact_record(
+        source="bot_control",
+        raw_data={"my_snake": {"id": "auto-1"}, "snakes": [], "foods": []},
+        decision={
+            "controller_architecture": "survival_kernel",
+            "survival_kernel_enabled": True,
+            "survival_kernel_selected": True,
+            "survival_selected_heading": 1.25,
+            "survival_selected_source": "open_arc",
+            "survival_selected_reachable": True,
+            "survival_selected_rejection_reason": None,
+            "survival_pressure_level": "danger",
+            "survival_candidate_count": 144,
+            "survival_reachable_candidate_count": 12,
+            "survival_rejected_candidate_count": 100,
+            "survival_safe_candidate_count": 44,
+            "survival_panic_mode": True,
+            "survival_open_space_heading": 1.5,
+            "survival_raw_hazard_active": True,
+            "survival_raw_hazard_pressure_level": "danger",
+            "survival_model_safe_but_raw_danger": True,
+            "survival_raw_body_clearance": 24.0,
+            "survival_raw_head_clearance": 120.0,
+            "survival_nearest_raw_body_clearance": 24.0,
+            "survival_nearest_raw_head_clearance": 120.0,
+            "survival_nearest_perceived_body_clearance": 80.0,
+            "survival_nearest_perceived_head_clearance": 140.0,
+            "survival_min_selected_clearance": 80.0,
+            "survival_selected_open_space_score": 0.9,
+            "survival_selected_trap_risk": 0.1,
+            "survival_selected_head_intercept_risk": 0.0,
+            "survival_food_score_applied": 0.0,
+            "survival_legacy_bypassed": True,
+            "survival_boost_requested": False,
+            "survival_boost_allowed": False,
+            "survival_final_boost": False,
+            "survival_boost_reason": "disabled_survival_first",
+            "survival_top_candidates": [
+                {"heading": float(index), "source": "full_sweep", "score": 100 - index}
+                for index in range(8)
+            ],
+        },
+        action=None,
+    )
+
+    assert record["controller_architecture"] == "survival_kernel"
+    assert record["survival_kernel_enabled"] is True
+    assert record["survival_selected_heading"] == 1.25
+    assert record["survival_pressure_level"] == "danger"
+    assert record["survival_model_safe_but_raw_danger"] is True
+    assert record["survival_raw_body_clearance"] == 24.0
+    assert record["survival_final_boost"] is False
+    assert len(record["survival_top_candidates"]) == 5
+
+
 def test_liveness_diagnostics_distinguish_missing_false_and_dead_true():
     missing = browser_liveness_diagnostics({"my_snake": {"id": "auto-1"}})
     alive_false = browser_liveness_diagnostics({"my_snake": {"id": "auto-1", "alive": False}})
