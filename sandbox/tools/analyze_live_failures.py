@@ -92,6 +92,73 @@ def git_text(*args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
 
 
+def death_stop_signal(final: dict[str, object] | None) -> tuple[object | None, object | None]:
+    if not isinstance(final, dict):
+        return None, None
+    event = final.get("event") if isinstance(final.get("event"), dict) else {}
+    stop_reason = final.get("recording_stop_reason") or event.get("reason")
+    event_type = final.get("browser_session_event_type") or event.get("type")
+    return stop_reason, event_type
+
+
+def is_death_stop(final: dict[str, object] | None) -> bool:
+    stop_reason, event_type = death_stop_signal(final)
+    return (
+        stop_reason in {"death_event", "my_snake_dead", "my_snake_alive_false"}
+        or event_type in {"death", "death_inferred"}
+        or final.get("browser_game_dead_mtm_active") is True
+        if isinstance(final, dict)
+        else False
+    )
+
+
+def classify_survival_death(previous: dict[str, object], final: dict[str, object]) -> str | None:
+    if previous.get("survival_kernel_enabled") is not True:
+        return None
+    if not is_death_stop(final):
+        stop_reason, event_type = death_stop_signal(final)
+        if stop_reason in {"start_screen", "stale_playable_session_timeout"} or event_type == "start_screen":
+            return "survival_session_stale_death"
+        return None
+
+    pressure = previous.get("survival_pressure_level")
+    raw_active = previous.get("survival_raw_hazard_active")
+    raw_pressure = previous.get("survival_raw_hazard_pressure_level")
+    active_threats = num(previous.get("active_threat_count"))
+    raw_count = num(previous.get("browser_raw_enemy_snake_count"))
+    if raw_count is None:
+        raw_count = num(previous.get("raw_enemy_snake_count"))
+    if raw_count is None:
+        raw_count = num(previous.get("raw_snake_count"))
+    visible_count = num(previous.get("visible_snake_count"))
+    perception_count = num(previous.get("perception_processed_enemy_count"))
+    nearest_raw = num(previous.get("browser_nearest_raw_enemy_body_distance"))
+    if nearest_raw is None:
+        nearest_raw = num(previous.get("browser_nearest_raw_enemy_head_distance"))
+    nearest_perceived = num(previous.get("perception_nearest_enemy_body_distance"))
+    if nearest_perceived is None:
+        nearest_perceived = num(previous.get("perception_nearest_enemy_head_distance"))
+    reachable = previous.get("survival_selected_reachable")
+
+    if pressure in {"danger", "collision"} or raw_pressure in {"danger", "collision"} or raw_active is True:
+        return "survival_known_pressure_death"
+    if active_threats is not None and active_threats > 0:
+        return "survival_known_pressure_death"
+    if pressure == "safe" and reachable is False:
+        return "survival_controller_bad_selection"
+    if pressure == "safe" and raw_count in {None, 0.0} and visible_count in {None, 0.0}:
+        return "survival_raw_missing_death"
+    if pressure == "safe" and visible_count in {None, 0.0}:
+        return "survival_visible_missing_death"
+    if pressure == "safe" and perception_count in {None, 0.0} and nearest_perceived is None:
+        return "survival_perception_missing_death"
+    if pressure == "safe":
+        return "survival_model_safe_death"
+    if nearest_raw is None and nearest_perceived is None:
+        return "survival_unknown_death"
+    return None
+
+
 @dataclass
 class RecordingSummary:
     path: Path
@@ -114,14 +181,21 @@ class RecordingSummary:
 def classify(records: list[dict[str, object]], active: list[dict[str, object]], final: dict[str, object] | None) -> str:
     if final is None:
         return "unknown"
-    stop_reason = final.get("recording_stop_reason") or (final.get("event") or {}).get("reason") if isinstance(final.get("event"), dict) else final.get("recording_stop_reason")
-    event_type = final.get("browser_session_event_type") or (final.get("event") or {}).get("type") if isinstance(final.get("event"), dict) else final.get("browser_session_event_type")
+    stop_reason, event_type = death_stop_signal(final)
     if stop_reason in {"extension_disconnected", "bridge_shutdown"}:
         return "disconnect_or_shutdown"
     if stop_reason == "start_screen" or event_type == "start_screen":
         return "start_screen_session_end"
     if final.get("death_mismatch_detected") is True:
         reason = final.get("death_mismatch_reason")
+        if isinstance(reason, str) and reason.startswith("survival_"):
+            if reason == "survival_raw_snakes_missing_before_death":
+                return "survival_raw_missing_death"
+            if reason == "survival_visible_snakes_missing_before_death":
+                return "survival_visible_missing_death"
+            if reason == "survival_no_active_threats_before_death":
+                return "survival_model_safe_death"
+            return "survival_model_safe_death"
         if reason == "raw_snakes_missing_before_death":
             return "raw_missing_death"
         if reason == "raw_snakes_present_perception_empty":
@@ -134,6 +208,9 @@ def classify(records: list[dict[str, object]], active: list[dict[str, object]], 
     previous = active[-1] if active else None
     if previous is None:
         return "raw_missing_death"
+    survival_class = classify_survival_death(previous, final)
+    if survival_class is not None:
+        return survival_class
     pressure = previous.get("geometry_foundation_clearance_pressure_level")
     active_threats = num(previous.get("active_threat_count"))
     raw_count = num(previous.get("browser_raw_enemy_snake_count"))
@@ -230,6 +307,19 @@ def summarize_file(path: Path) -> RecordingSummary:
         "sp_fsp": stats(active, "browser_self_boost_ratio_sp_to_fsp"),
         "tsp_fsp": stats(active, "browser_self_boost_ratio_tsp_to_fsp"),
         "heading_delta": stats(active, "browser_self_angle_to_ehang_delta"),
+        "survival_pressure": distribution(active, "survival_pressure_level"),
+        "survival_raw_hazard_pressure": distribution(active, "survival_raw_hazard_pressure_level"),
+        "survival_raw_hazard_active_frames": count_truthy(active, "survival_raw_hazard_active"),
+        "survival_model_safe_but_raw_danger_frames": count_truthy(active, "survival_model_safe_but_raw_danger"),
+        "survival_candidate_count": stats(active, "survival_candidate_count"),
+        "survival_safe_candidate_count": stats(active, "survival_safe_candidate_count"),
+        "survival_reachable_candidate_count": stats(active, "survival_reachable_candidate_count"),
+        "survival_selected_reachable_frames": count_truthy(active, "survival_selected_reachable"),
+        "survival_min_selected_clearance": stats(active, "survival_min_selected_clearance"),
+        "survival_nearest_raw_body_clearance": stats(active, "survival_nearest_raw_body_clearance"),
+        "survival_nearest_raw_head_clearance": stats(active, "survival_nearest_raw_head_clearance"),
+        "survival_nearest_perceived_body_clearance": stats(active, "survival_nearest_perceived_body_clearance"),
+        "survival_nearest_perceived_head_clearance": stats(active, "survival_nearest_perceived_head_clearance"),
     }
     return RecordingSummary(
         path=path,
@@ -311,13 +401,17 @@ def make_report(summaries: list[RecordingSummary]) -> str:
         for summary in group[:4]:
             last = summary.last_active or {}
             metrics = summary.metrics
+            pressure = last.get("survival_pressure_level") or last.get("geometry_foundation_clearance_pressure_level")
+            raw_hazard = last.get("survival_raw_hazard_pressure_level") or last.get("geometry_foundation_raw_hazard_pressure_level")
+            selected = last.get("survival_selected_source") or last.get("geometry_foundation_selected_escape_bucket")
+            effective = last.get("survival_min_selected_clearance") or last.get("geometry_foundation_effective_total_clearance")
             lines.append(
-                f"- `{summary.path.name}`: pressure `{last.get('geometry_foundation_clearance_pressure_level')}`, "
-                f"raw hazard `{last.get('geometry_foundation_raw_hazard_pressure_level')}`, "
+                f"- `{summary.path.name}`: pressure `{pressure}`, "
+                f"raw hazard `{raw_hazard}`, "
                 f"active threats `{last.get('active_threat_count')}`, raw snakes `{last.get('raw_snake_count')}`, "
-                f"visible snakes `{last.get('visible_snake_count')}`, selected bucket "
-                f"`{last.get('geometry_foundation_selected_escape_bucket')}`, "
-                f"effective total `{fmt(last.get('geometry_foundation_effective_total_clearance'))}`, "
+                f"visible snakes `{last.get('visible_snake_count')}`, selected "
+                f"`{selected}`, "
+                f"effective total `{fmt(effective)}`, "
                 f"min perceived body `{fmt(metrics['nearest_perceived_body']['min'])}`."
             )
         lines.append("")
@@ -346,6 +440,22 @@ def make_report(summaries: list[RecordingSummary]) -> str:
             f"nearest perceived body min/final {fmt(m['nearest_perceived_body']['min'])}/{fmt(m['nearest_perceived_body']['final'])}, "
             f"perception-present-threat-zero frames {m['perception_present_threat_zero_frames']}."
         )
+    lines.extend(["", "## Survival Kernel Metrics", ""])
+    for summary in summaries[:20]:
+        m = summary.metrics
+        if not m["survival_pressure"]:
+            continue
+        lines.append(
+            f"- `{summary.path.name}`: survival pressure [{compact_counter(m['survival_pressure'])}], "
+            f"raw hazard [{compact_counter(m['survival_raw_hazard_pressure'])}], "
+            f"raw active/model-safe-raw-danger frames {m['survival_raw_hazard_active_frames']}/"
+            f"{m['survival_model_safe_but_raw_danger_frames']}, "
+            f"candidates safe/reachable final {fmt(m['survival_safe_candidate_count']['final'])}/"
+            f"{fmt(m['survival_reachable_candidate_count']['final'])}, "
+            f"selected reachable frames {m['survival_selected_reachable_frames']}, "
+            f"selected clearance min/final {fmt(m['survival_min_selected_clearance']['min'])}/"
+            f"{fmt(m['survival_min_selected_clearance']['final'])}."
+        )
     lines.extend(["", "## Render And Turn Diagnostics", ""])
     for summary in summaries[:20]:
         m = summary.metrics
@@ -368,22 +478,72 @@ def make_report(summaries: list[RecordingSummary]) -> str:
     raw_missing = classes.get("raw_missing_death", 0)
     raw_empty = classes.get("raw_present_perception_empty", 0)
     model_safe = classes.get("model_safe_death", 0)
+    survival_known = classes.get("survival_known_pressure_death", 0)
+    survival_bad = classes.get("survival_controller_bad_selection", 0)
+    survival_model = classes.get("survival_model_safe_death", 0)
+    survival_raw_missing = classes.get("survival_raw_missing_death", 0)
+    survival_visible_missing = classes.get("survival_visible_missing_death", 0)
+    survival_perception_missing = classes.get("survival_perception_missing_death", 0)
+    survival_stale = classes.get("survival_session_stale_death", 0)
+    survival_unknown = classes.get("survival_unknown_death", 0)
     lines.extend([
-        f"| runtime extraction | {'fail' if raw_missing else 'unknown'} | raw-missing deaths: {raw_missing}; newest diagnostics present only in latest runs. |",
+        f"| runtime extraction | {'fail' if raw_missing or survival_raw_missing else 'unknown'} | raw-missing deaths: {raw_missing}; survival raw-missing deaths: {survival_raw_missing}; newest diagnostics present only in latest runs. |",
         f"| bridge normalization | {'fail' if raw_empty else 'pass'} | raw-present/perception-empty deaths: {raw_empty}. |",
-        f"| perception filtering | {'fail' if raw_empty else 'unknown'} | perceived body/head distances absent only when raw-visible gaps dominate. |",
-        f"| threat activation | {'fail' if inactive else 'unknown'} | perception-present-threat-zero deaths: {inactive}. |",
-        f"| raw hazard authority | {'fail' if model_safe or raw_empty or raw_missing else 'unknown'} | model-safe deaths: {model_safe}; raw-present/perception-empty: {raw_empty}; raw-missing: {raw_missing}. |",
-        f"| candidate generation | {'unknown' if not controller_bad else 'fail'} | controller-bad deaths: {controller_bad}. |",
-        f"| scoring/selection | {'fail' if controller_bad else 'unknown'} | deaths under danger/collision or active threats with flat/worsening choices. |",
+        f"| perception filtering | {'fail' if raw_empty or survival_perception_missing else 'unknown'} | perceived body/head distances absent only when raw-visible gaps dominate; survival perception-missing deaths: {survival_perception_missing}. |",
+        f"| threat activation | {'fail' if inactive else 'unknown'} | perception-present-threat-zero deaths: {inactive}; survival known-pressure deaths: {survival_known}. |",
+        f"| raw hazard authority | {'fail' if model_safe or raw_empty or raw_missing or survival_model or survival_raw_missing or survival_visible_missing else 'unknown'} | model-safe deaths: {model_safe}; survival model-safe: {survival_model}; raw-present/perception-empty: {raw_empty}; raw-missing: {raw_missing}; survival visible-missing: {survival_visible_missing}. |",
+        f"| candidate generation | {'unknown' if not (controller_bad or survival_bad) else 'fail'} | controller-bad deaths: {controller_bad}; survival controller-bad deaths: {survival_bad}. |",
+        f"| scoring/selection | {'fail' if controller_bad or survival_bad else 'unknown'} | deaths under danger/collision or active threats with flat/worsening/unreachable choices. |",
         "| action serialization | unknown | Recordings do not directly prove browser command application failure. |",
-        "| recording lifecycle | pass | Death/start-screen/session-end events are represented and stop reasons are preserved. |",
+        f"| recording lifecycle | {'unknown' if survival_stale else 'pass'} | Death/start-screen/session-end events are represented and stop reasons are preserved; survival stale/session deaths: {survival_stale}. |",
         "| legacy contradiction | pass | Compact records show geometry foundation authority; legacy remains telemetry-only. |",
+        f"| survival unknown | {'fail' if survival_unknown else 'pass'} | survival unknown deaths: {survival_unknown}. |",
     ])
+    survival_examples = [
+        summary for summary in summaries
+        if summary.failure_class.startswith("survival_")
+    ]
+    if survival_examples:
+        lines.extend([
+            "",
+            "## Survival Kernel Death-Mismatch Audit",
+            "",
+        ])
+        for summary in survival_examples[:5]:
+            last = summary.last_active or {}
+            final = summary.final_record or {}
+            lines.append(
+                f"- `{summary.path.name}` is classified as `{summary.failure_class}`. "
+                f"The previous active frame reported survival pressure "
+                f"`{last.get('survival_pressure_level')}`, raw hazard active "
+                f"`{last.get('survival_raw_hazard_active')}`, active threats "
+                f"`{last.get('active_threat_count')}`, raw enemies "
+                f"`{last.get('raw_enemy_snake_count')}`, visible snakes "
+                f"`{last.get('visible_snake_count')}`, selected reachable "
+                f"`{last.get('survival_selected_reachable')}`, selected source "
+                f"`{last.get('survival_selected_source')}`, and selected clearance "
+                f"`{fmt(last.get('survival_min_selected_clearance'))}` before final stop "
+                f"`{final.get('recording_stop_reason')}` / event "
+                f"`{final.get('browser_session_event_type')}`. The audit treats this as "
+                "a SurvivalKernel mismatch rather than `not_a_mismatch`."
+            )
+        lines.extend([
+            "",
+            "No controller behavior is changed by this audit pass. It deliberately does not "
+            "reenable legacy authority, change recording stop priority, or enable boost; the "
+            "evidence only proves that SurvivalKernel-era safe deaths must be surfaced with "
+            "previous-frame telemetry.",
+        ])
     actionable = classes.copy()
     for non_actionable in ("start_screen_session_end", "disconnect_or_shutdown", "recording_only_issue", "unknown"):
         actionable.pop(non_actionable, None)
-    if classes.get("model_safe_death", 0) or classes.get("raw_present_perception_empty", 0) or classes.get("raw_missing_death", 0):
+    if survival_raw_missing:
+        chosen = "survival_raw_missing_death"
+    elif survival_visible_missing:
+        chosen = "survival_visible_missing_death"
+    elif survival_model:
+        chosen = "survival_model_safe_death"
+    elif classes.get("model_safe_death", 0) or classes.get("raw_present_perception_empty", 0) or classes.get("raw_missing_death", 0):
         chosen = "model_safe_death"
     else:
         chosen = actionable.most_common(1)[0][0] if actionable else "unknown"
@@ -414,6 +574,25 @@ def make_report(summaries: list[RecordingSummary]) -> str:
             "Mark raw visibility uncertainty fail-closed: raw enemies are missing immediately before "
             "browser-reported death, so do not boost or chase food until raw visibility returns."
         )
+    elif chosen == "survival_raw_missing_death":
+        chosen_text = (
+            "Fix SurvivalKernel-era audit classification first: the newest death follows a "
+            "SurvivalKernel-safe frame with no active threats, no raw hazard, zero raw enemies, "
+            "zero visible snakes, reachable heading, and high selected clearance. The classifier "
+            "must report this as a SurvivalKernel raw/visibility missing model-safe death instead "
+            "of `not_a_mismatch` before a behavior change can be justified."
+        )
+    elif chosen == "survival_visible_missing_death":
+        chosen_text = (
+            "Fix SurvivalKernel-era visibility classification: raw state does not explain the "
+            "death, but the visible/perception model is absent immediately before death."
+        )
+    elif chosen == "survival_model_safe_death":
+        chosen_text = (
+            "Fix SurvivalKernel-era model-safe death classification: controller telemetry says "
+            "safe/no-threat immediately before browser death, so the audit must surface this "
+            "as a survival model-safe death."
+        )
     else:
         chosen_text = "No single actionable class dominates; collect a newer diagnostic recording before behavior changes."
     lines.extend([
@@ -425,7 +604,7 @@ def make_report(summaries: list[RecordingSummary]) -> str:
         "## Rejected For This Patch",
         "",
         "- Blind emergency boost: no evidence that boost policy is the root layer.",
-        "- Re-enabling legacy authority: current recordings are geometry-foundation controlled.",
+        "- Re-enabling legacy authority: SurvivalKernel is the live authority and legacy remains telemetry-only.",
         "- Recording lifecycle changes: death/session records are already captured.",
         "- Panic coil or titan behavior: not supported by the failure-class evidence.",
         "",

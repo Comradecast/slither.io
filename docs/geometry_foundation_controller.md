@@ -431,6 +431,16 @@ snapshot and classifies the mismatch when the browser reports death after the
 model reported safe pressure and zero active threats. Recording lifecycle, boost
 policy, and legacy authority remain unchanged.
 
+When SurvivalKernel telemetry is present, death-adjacent classification uses
+SurvivalKernel fields before geometry foundation fallback fields. The compact
+death record preserves the previous SurvivalKernel pressure, raw hazard state,
+selected reachability/source, selected clearance, raw/perceived clearances, and
+candidate counts. SurvivalKernel-safe browser deaths with no raw/visible enemies,
+no active threats, and no raw hazard are now reported with survival-specific
+mismatch reasons such as `survival_raw_snakes_missing_before_death` or
+`survival_model_safe_death`, not `not_a_mismatch`. This is audit-only and does
+not restore geometry/legacy heading authority over the SurvivalKernel.
+
 Clearance pressure is classified as `safe`, `caution`, `danger`, or
 `collision`. Body thresholds are 60/30/0 units; head thresholds are 80/50/0
 units. `BotController` now computes observed movement heading when it has a

@@ -722,7 +722,14 @@ def death_mismatch_diagnostics(previous: object, event: object) -> dict[str, obj
         })
         return base
 
+    survival_enabled = previous.get("survival_kernel_enabled") is True
     pressure = (
+        previous.get("survival_pressure_level")
+        or previous.get("geometry_foundation_clearance_pressure_level")
+        or previous.get("geometry_foundation_pressure_level")
+        or previous.get("pressure")
+    )
+    fallback_pressure = (
         previous.get("geometry_foundation_clearance_pressure_level")
         or previous.get("geometry_foundation_pressure_level")
         or previous.get("pressure")
@@ -731,6 +738,18 @@ def death_mismatch_diagnostics(previous: object, event: object) -> dict[str, obj
     raw_enemy_count = _first_not_none(
         previous.get("browser_raw_enemy_snake_count"),
         previous.get("raw_enemy_snake_count"),
+    )
+    visible_snake_count = previous.get("visible_snake_count")
+    perception_enemy_count = previous.get("perception_processed_enemy_count")
+    raw_hazard_active = (
+        previous.get("survival_raw_hazard_active")
+        if survival_enabled
+        else previous.get("geometry_foundation_raw_hazard_active")
+    )
+    model_safe_but_raw_danger = (
+        previous.get("survival_model_safe_but_raw_danger")
+        if survival_enabled
+        else previous.get("geometry_foundation_model_safe_but_raw_danger")
     )
     nearest_raw_body = previous.get("browser_nearest_raw_enemy_body_distance")
     nearest_raw_head = previous.get("browser_nearest_raw_enemy_head_distance")
@@ -747,6 +766,36 @@ def death_mismatch_diagnostics(previous: object, event: object) -> dict[str, obj
         "death_mismatch_previous_nearest_raw_enemy_distance": nearest_raw,
         "death_mismatch_previous_nearest_perceived_enemy_distance": nearest_perceived,
     })
+
+    if survival_enabled:
+        active_clear = active_threat_count in {None, 0, 0.0}
+        raw_clear = raw_enemy_count in {None, 0, 0.0}
+        visible_clear = visible_snake_count in {None, 0, 0.0}
+        perception_clear = perception_enemy_count in {None, 0, 0.0}
+        raw_hazard_clear = raw_hazard_active in {None, False}
+        safe_survival_model = (
+            pressure == "safe"
+            and active_clear
+            and raw_hazard_clear
+            and model_safe_but_raw_danger is not True
+        )
+        if not safe_survival_model:
+            return base
+
+        reason = "survival_model_safe_death"
+        if raw_clear and visible_clear:
+            reason = "survival_raw_snakes_missing_before_death"
+        elif visible_clear:
+            reason = "survival_visible_snakes_missing_before_death"
+        elif active_clear:
+            reason = "survival_no_active_threats_before_death"
+        elif perception_clear:
+            reason = "survival_safe_with_unknown_cause"
+        base["death_mismatch_detected"] = True
+        base["death_mismatch_reason"] = reason
+        return base
+
+    pressure = fallback_pressure
     if pressure != "safe" or active_threat_count not in {0, 0.0}:
         return base
     if raw_enemy_count in {None, 0, 0.0}:
@@ -775,6 +824,7 @@ def previous_death_snapshot(previous: object) -> dict[str, object]:
         "death_previous_effective_total_clearance": previous.get("geometry_foundation_effective_total_clearance"),
         "death_previous_active_threat_count": previous.get("active_threat_count"),
         "death_previous_visible_snake_count": previous.get("visible_snake_count"),
+        "death_previous_raw_enemy_snake_count": previous.get("raw_enemy_snake_count"),
         "death_previous_raw_snake_count": previous.get("raw_snake_count"),
         "death_previous_browser_raw_enemy_snake_count": previous.get("browser_raw_enemy_snake_count"),
         "death_previous_nearest_raw_enemy_head_distance": previous.get("browser_nearest_raw_enemy_head_distance"),
@@ -782,6 +832,21 @@ def previous_death_snapshot(previous: object) -> dict[str, object]:
         "death_previous_nearest_perceived_enemy_head_distance": previous.get("perception_nearest_enemy_head_distance"),
         "death_previous_nearest_perceived_enemy_body_distance": previous.get("perception_nearest_enemy_body_distance"),
         "death_previous_raw_to_perception_snake_drop_count": previous.get("visible_to_perception_snake_drop_count"),
+        "death_previous_survival_kernel_enabled": previous.get("survival_kernel_enabled"),
+        "death_previous_survival_pressure_level": previous.get("survival_pressure_level"),
+        "death_previous_survival_raw_hazard_active": previous.get("survival_raw_hazard_active"),
+        "death_previous_survival_raw_hazard_pressure_level": previous.get("survival_raw_hazard_pressure_level"),
+        "death_previous_survival_model_safe_but_raw_danger": previous.get("survival_model_safe_but_raw_danger"),
+        "death_previous_survival_selected_reachable": previous.get("survival_selected_reachable"),
+        "death_previous_survival_selected_source": previous.get("survival_selected_source"),
+        "death_previous_survival_min_selected_clearance": previous.get("survival_min_selected_clearance"),
+        "death_previous_survival_nearest_raw_body_clearance": previous.get("survival_nearest_raw_body_clearance"),
+        "death_previous_survival_nearest_raw_head_clearance": previous.get("survival_nearest_raw_head_clearance"),
+        "death_previous_survival_nearest_perceived_body_clearance": previous.get("survival_nearest_perceived_body_clearance"),
+        "death_previous_survival_nearest_perceived_head_clearance": previous.get("survival_nearest_perceived_head_clearance"),
+        "death_previous_survival_candidate_count": previous.get("survival_candidate_count"),
+        "death_previous_survival_safe_candidate_count": previous.get("survival_safe_candidate_count"),
+        "death_previous_survival_reachable_candidate_count": previous.get("survival_reachable_candidate_count"),
     }
 
 

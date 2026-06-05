@@ -1005,6 +1005,123 @@ def test_known_pressure_death_is_not_a_mismatch(tmp_path):
     assert final_record["death_mismatch_reason"] == "not_a_mismatch"
 
 
+def test_survival_kernel_safe_death_is_detected_and_snapshotted(tmp_path):
+    recording_path = tmp_path / "recording.jsonl"
+    state = _runtime_state(tmp_path)
+    state["recording_session"] = {
+        "path": recording_path,
+        "started_at": "now",
+        "source": "bot_control",
+        "recording_source": "auto",
+        "mode": "compact",
+        "frames_written": 0,
+    }
+
+    append_recording_record(
+        state,
+        raw_data={
+            "my_snake": {"id": "me", "x": 100, "y": 100, "mass": 10},
+            "snakes": [],
+            "foods": [],
+            "browser_raw_enemy_snake_count": 0,
+        },
+        decision={
+            "controller_architecture": "survival_kernel",
+            "survival_kernel_enabled": True,
+            "survival_pressure_level": "safe",
+            "survival_raw_hazard_active": False,
+            "survival_raw_hazard_pressure_level": "safe",
+            "survival_model_safe_but_raw_danger": False,
+            "survival_selected_reachable": True,
+            "survival_selected_source": "open_arc",
+            "survival_min_selected_clearance": 19248.8,
+            "survival_nearest_raw_body_clearance": None,
+            "survival_nearest_raw_head_clearance": None,
+            "survival_nearest_perceived_body_clearance": 1551.5,
+            "survival_nearest_perceived_head_clearance": None,
+            "survival_candidate_count": 52,
+            "survival_safe_candidate_count": 52,
+            "survival_reachable_candidate_count": 11,
+            "active_threat_count": 0,
+            "visible_snake_count": 0,
+        },
+        action=None,
+    )
+    append_recording_record(
+        state,
+        raw_data={"my_snake": None, "snakes": [], "foods": [], "session_event_type": "death"},
+        decision=None,
+        action=None,
+        event={"type": "death", "reason": "death_event"},
+    )
+
+    final_record = [
+        json.loads(line)
+        for line in recording_path.read_text(encoding="utf-8").splitlines()
+    ][-1]
+    assert final_record["death_mismatch_detected"] is True
+    assert final_record["death_mismatch_reason"] == "survival_raw_snakes_missing_before_death"
+    assert final_record["death_mismatch_previous_model_pressure"] == "safe"
+    assert final_record["death_previous_survival_kernel_enabled"] is True
+    assert final_record["death_previous_survival_pressure_level"] == "safe"
+    assert final_record["death_previous_survival_raw_hazard_active"] is False
+    assert final_record["death_previous_survival_selected_reachable"] is True
+    assert final_record["death_previous_survival_selected_source"] == "open_arc"
+    assert final_record["death_previous_survival_min_selected_clearance"] == 19248.8
+    assert final_record["death_previous_survival_candidate_count"] == 52
+    assert final_record["death_previous_survival_safe_candidate_count"] == 52
+    assert final_record["death_previous_survival_reachable_candidate_count"] == 11
+
+
+def test_survival_kernel_known_pressure_death_is_not_model_safe_mismatch(tmp_path):
+    recording_path = tmp_path / "recording.jsonl"
+    state = _runtime_state(tmp_path)
+    state["recording_session"] = {
+        "path": recording_path,
+        "started_at": "now",
+        "source": "bot_control",
+        "recording_source": "auto",
+        "mode": "compact",
+        "frames_written": 0,
+    }
+
+    append_recording_record(
+        state,
+        raw_data={
+            "my_snake": {"id": "me", "x": 100, "y": 100, "mass": 10},
+            "snakes": [{"id": "enemy"}],
+            "foods": [],
+            "browser_raw_enemy_snake_count": 1,
+        },
+        decision={
+            "controller_architecture": "survival_kernel",
+            "survival_kernel_enabled": True,
+            "survival_pressure_level": "danger",
+            "survival_raw_hazard_active": True,
+            "survival_raw_hazard_pressure_level": "danger",
+            "survival_model_safe_but_raw_danger": False,
+            "survival_selected_reachable": True,
+            "active_threat_count": 1,
+            "visible_snake_count": 1,
+        },
+        action=None,
+    )
+    append_recording_record(
+        state,
+        raw_data={"my_snake": None, "snakes": [], "foods": [], "session_event_type": "death"},
+        decision=None,
+        action=None,
+        event={"type": "death", "reason": "death_event"},
+    )
+
+    final_record = [
+        json.loads(line)
+        for line in recording_path.read_text(encoding="utf-8").splitlines()
+    ][-1]
+    assert final_record["death_mismatch_detected"] is False
+    assert final_record["death_mismatch_reason"] == "not_a_mismatch"
+
+
 def test_repeated_stale_normal_bot_frames_do_not_stop_auto_recording(tmp_path):
     state = _runtime_state(tmp_path)
     start_auto_recording_if_needed(state, _playable_frame("auto-1"))

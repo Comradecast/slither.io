@@ -436,6 +436,21 @@ death_mismatch_previous_active_threat_count
 death_mismatch_previous_raw_enemy_count
 death_mismatch_previous_nearest_raw_enemy_distance
 death_mismatch_previous_nearest_perceived_enemy_distance
+death_previous_survival_kernel_enabled
+death_previous_survival_pressure_level
+death_previous_survival_raw_hazard_active
+death_previous_survival_raw_hazard_pressure_level
+death_previous_survival_model_safe_but_raw_danger
+death_previous_survival_selected_reachable
+death_previous_survival_selected_source
+death_previous_survival_min_selected_clearance
+death_previous_survival_nearest_raw_body_clearance
+death_previous_survival_nearest_raw_head_clearance
+death_previous_survival_nearest_perceived_body_clearance
+death_previous_survival_nearest_perceived_head_clearance
+death_previous_survival_candidate_count
+death_previous_survival_safe_candidate_count
+death_previous_survival_reachable_candidate_count
 recording_start_screen_suppressed_frame_count
 recording_start_screen_suppressed_elapsed
 recording_start_screen_stale_timeout_active
@@ -585,6 +600,19 @@ adds `death_mismatch_*` fields and a small `death_previous_*` snapshot. These
 fields distinguish missing runtime objects, bridge/perception drops, and raw
 objects present but not classified as active threats. They do not change
 controller scoring, boost, heading selection, or recording lifecycle.
+
+SurvivalKernel-era death mismatch classification treats `survival_pressure_level`
+and `survival_raw_hazard_active` as the primary pressure model when those fields
+are present. A browser death immediately after a SurvivalKernel-safe frame with
+zero or missing raw/visible enemies and zero or missing active threats is now
+classified as a mismatch instead of `not_a_mismatch`. Survival-specific reasons
+include `survival_model_safe_death`,
+`survival_raw_snakes_missing_before_death`,
+`survival_visible_snakes_missing_before_death`,
+`survival_no_active_threats_before_death`, and
+`survival_safe_with_unknown_cause`. Final death records also copy the previous
+SurvivalKernel pressure, raw hazard, selected reachability/source, clearance,
+and candidate-count fields listed above.
 
 Compact `geometry_foundation_top_candidates` records are capped and include:
 
