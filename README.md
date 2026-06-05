@@ -1,53 +1,57 @@
-# Slither Sandbox
+# Slither.io Extension Baseline
 
-A local, deterministic Python/Pygame sandbox for developing AI bots that play a game similar to Slither.io. 
-This project models the core gameplay shape (movement, growth, boosting, spatial collision, food) but is completely decoupled from live game internals. It operates strictly locally with no multiplayer or network dependencies.
+This repo is now an extension-only Slither.io utility baseline.
 
-## Structure
+The previous bot architecture was abandoned and preserved in git history under
+`failed-bot-graveyard-20260605`. Current retained feature: browser extension
+runtime plus manual zoom controls.
 
-*   `sandbox/` - The core application package.
-    *   `config.py` - Tunable gameplay constants.
-    *   `world.py`, `snake.py`, `food.py`, `collision.py` - Core entity definitions and game loop mechanics.
-    *   `renderer.py`, `main.py` - Pygame integration and rendering.
-    *   `bot/` - Architecture for pluggable bot AI (Perception, Strategy, Steering).
-    *   `logging_/` - Event and metrics logging infrastructure.
-    *   `tests/` - Pytest coverage for core mechanics.
+No active bot controller is included in this baseline. There is no Python bot
+bridge, no live controller, no telemetry recording loop, and no authority stack.
 
-## Installation
+## Retained Files
 
-```bash
-pip install -r requirements.txt
+- `sandbox/extension_runtime/inject.js` - zoom-only injected runtime.
+- `sandbox/tools/sync_extension_runtime.py` - copies the runtime into the local unpacked extension.
+- `sandbox/tests/test_extension_runtime_source.py` - source checks for zoom and absence of bot pathways.
+- `sandbox/tests/test_sync_extension_runtime.py` - sync-tool checks.
+- `docs/extension_only_baseline.md` - install and usage notes.
+
+## Zoom Controls
+
+- Mouse wheel: zoom in/out.
+- `[` or `-`: zoom out.
+- `]` or `=`: zoom in.
+- `0`: reset to default zoom.
+- `Shift+Z`: show or hide the small zoom status panel.
+
+Default zoom is `0.9x`. Bounds are `0.25x` to `2.5x`. The runtime changes the
+Slither render scale (`window.gsc` / `window.true_gsc`) and does not apply page
+CSS scaling.
+
+## Sync Runtime To Local Extension
+
+The sync tool expects an unpacked extension at `C:\dev\slither_extension` with
+a `manifest.json`.
+
+```powershell
+python -m sandbox.tools.sync_extension_runtime
 ```
 
-## Running the Sandbox
+Then reload the unpacked extension in the browser.
 
-```bash
-python -m sandbox.main
-```
-*Note: Phase 6 implements Defensive Behavior Tuning. The bot now uses forward-cone detection and smooth perpendicular steering to avoid enemy bodies while navigating.*
+## Validation
 
-## Running Tests
-
-```bash
-pytest sandbox/tests/ -v
+```powershell
+node --check sandbox\extension_runtime\inject.js
+python -m pytest
+python -m sandbox.tools.sync_extension_runtime
 ```
 
-## Headless Evaluation
+## Recovering The Old Bot
 
-Run a deterministic local bot simulation without opening a Pygame window:
+The failed bot code remains in git history:
 
-```bash
-python -m sandbox.evaluation --ticks 300 --seed 1
-```
-
-Run a named scenario:
-
-```bash
-python -m sandbox.evaluation --scenario baseline_farming --ticks 300 --seed 1
-```
-
-Run the full local scenario benchmark:
-
-```bash
-python -m sandbox.evaluation --all-scenarios --ticks 300 --seed 1
+```powershell
+git switch -c inspect-failed-bot failed-bot-graveyard-20260605
 ```
